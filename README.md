@@ -29,6 +29,8 @@ The report will discuss why optimal MAPF is NP-hard, the two-level CBS search an
 ## Documentation
 
 - [Setup and development guide](docs/setup.md)
+- [Project topic](docs/project-topic.md)
+- [MAPF theory foundation](docs/mapf-theory.md)
 
 ## Repository status
 
