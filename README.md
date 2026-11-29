@@ -26,43 +26,9 @@ Keep benchmark inputs, experiment settings, and generated results identifiable a
 
 The report will discuss why optimal MAPF is NP-hard, the two-level CBS search and constraint-tree growth, and how focal search provides a bounded-suboptimal guarantee. Planned design techniques for analysis include conflict prioritization, bypassing, and symmetry reasoning; any implemented enhancements will be compared with an unenhanced baseline.
 
-## Setup
+## Documentation
 
-This project uses [uv](https://docs.astral.sh/uv/) to create and manage the local Python environment. The environment is stored in `.venv/`, while dependency declarations live in `pyproject.toml` and the reproducible lockfile is `uv.lock`.
-
-Install `uv` once if it is not already available:
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-Create or update the local environment with development and visualization dependencies:
-
-```bash
-uv sync --extra all
-```
-
-Run the automated checks:
-
-```bash
-uv run pytest
-uv run ruff check .
-```
-
-Run the Matplotlib demonstration:
-
-```bash
-uv run python -m mapf.visualization
-```
-
-On Linux, the demo needs a GUI toolkit to open its animation window. Install Tk once at the system level:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y python3-tk
-```
-
-If the demo reports `FigureCanvasAgg is non-interactive`, Tk is not installed or no graphical desktop session is available. The `uv run` commands automatically use this project's `.venv`; manual activation is optional.
+- [Setup and development guide](docs/setup.md)
 
 ## Repository status
 
