@@ -21,7 +21,9 @@ visual = [
   "matplotlib>=3.9",
 ]
 all = [
-  "mapf-cbs-ecbs-eecbs[dev,visual]",
+  "pytest>=8.0",
+  "ruff>=0.8",
+  "matplotlib>=3.9",
 ]
 
 [tool.setuptools.packages.find]

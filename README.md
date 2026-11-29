@@ -26,6 +26,10 @@ Keep benchmark inputs, experiment settings, and generated results identifiable a
 
 The report will discuss why optimal MAPF is NP-hard, the two-level CBS search and constraint-tree growth, and how focal search provides a bounded-suboptimal guarantee. Planned design techniques for analysis include conflict prioritization, bypassing, and symmetry reasoning; any implemented enhancements will be compared with an unenhanced baseline.
 
+## Documentation
+
+- [Setup and development guide](docs/setup.md)
+
 ## Repository status
 
 Initial project setup. Implementation language, team details, and solver selection (ECBS or EECBS) are to be finalized.

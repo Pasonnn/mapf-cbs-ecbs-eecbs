@@ -4,6 +4,10 @@
 
 This repository implements and evaluates CBS, ECBS, and EECBS for multi-agent path finding. Keep algorithmic changes reproducible and separate from benchmark or documentation changes.
 
+## Documentation structure
+
+Keep the root `README.md` short. Put setup, development, architecture, usage, and other living documentation in focused files under `docs/`, then link to them from the README. Keep the final report separate from this rule; its required structure takes priority.
+
 ## Before changing code
 
 1. Read `README.md` and the relevant source, test, and benchmark files.
