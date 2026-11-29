@@ -12,7 +12,7 @@ def test_animation_handles_paths_with_different_lengths() -> None:
         [[(0, 0), (0, 1)], [(2, 2)]],
     )
 
-    assert len(animation.new_frame_seq()) == 2
+    assert len(list(animation.new_frame_seq())) == 2
     assert len(figure.axes[0].patches) == 1
     animation._draw_was_started = True
 
