@@ -2,12 +2,13 @@
 
 Coursework project implementing and evaluating Conflict-Based Search (CBS) and a bounded-suboptimal MAPF solver (ECBS or EECBS) on MovingAI benchmarks.
 
-## Project goals
+## Project topic
 
-- Find collision-free paths for multiple agents on a graph.
-- Implement CBS with space-time A* low-level search as the optimal baseline.
-- Implement ECBS or EECBS with focal search and a configurable suboptimality bound `w` in `[1.01, 1.2]`.
-- Compare solution quality and runtime as map difficulty and agent count increase.
+This project follows **Topic 9: Optimal and bounded-suboptimal MAPF: CBS, ECBS, EECBS** from the CO5115 project-topic specification.
+
+The project finds collision-free paths for multiple agents on a graph. It implements CBS with space-time A* as the optimal baseline, then ECBS or EECBS with focal search and a configurable suboptimality bound `w` in `[1.01, 1.2]`. Evaluation uses MovingAI MAPF benchmarks, increasing agent counts, fixed timeouts, success rate, runtime, sum-of-costs, makespan, and suboptimality.
+
+See [the project-topic guide](docs/project-topic.md) for the scope, required theory, implementation stages, and evaluation plan.
 
 CBS is complete and optimal for the selected cost objective. The bounded-suboptimal solver should return solutions within its configured bound; the implementation and experiments will document the assumptions behind that guarantee.
 
