@@ -43,7 +43,9 @@ scenario is solved. Later levels are **not run**, not zero-success results.
 Allow several hours for the full sweep. `env.txt` next to the CSV records the
 machine, Python version, commit, timeout and number of parallel jobs. Runs execute
 in separate processes so the runner can record their peak memory. Processes that
-overrun the timeout grace period are killed and recorded as unsolved.
+overrun the timeout grace period are killed and recorded as unsolved. See the
+[verified full run](verification.md#full-movingai-benchmark) for audited counts
+and the local artifact directory.
 
 ## 4. Tables and figures
 
