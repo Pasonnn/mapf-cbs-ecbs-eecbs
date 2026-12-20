@@ -44,7 +44,7 @@ def load(paths: list[Path]) -> pd.DataFrame:
     frame = pd.concat([pd.read_csv(path) for path in paths], ignore_index=True)
     if "options" not in frame:
         frame["options"] = ""  # CSV files written before EECBS options existed
-    frame["options"] = frame["options"].fillna("")
+    frame["options"] = frame["options"].astype("string").fillna("")
     frame = frame.drop_duplicates(
         subset=[*INSTANCE, "algo", "w", "options"], keep="last"
     )
