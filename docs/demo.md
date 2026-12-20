@@ -54,20 +54,20 @@ For EECBS feature comparisons, run `--algo eecbs` with or without
 
 ## Walkthrough transcript
 
-1. **Solve the swap.** Agent A starts on the left, B on the right. They cannot
+1. **0:06 — Solve the swap.** Agent A starts on the left, B on the right. They cannot
    pass or swap edges in a one-cell-wide hallway. A takes the only side pocket
    and waits while B passes. The last arrivals are at timesteps 7 and 4, so the
    sum of costs is 11 and the makespan is 7.
-2. **Read the solver comparison.** CBS finds the optimal cost of 11; ECBS and
+2. **0:19 — Read the solver comparison.** CBS finds the optimal cost of 11; ECBS and
    EECBS return the same cost at `w=1.2` in this case. Compare the lower bounds
    and expanded constraint-tree nodes. One case does not establish a speedup.
-3. **Remove the pocket.** The same swap is impossible in a straight hallway.
+3. **0:28 — Remove the pocket.** The same swap is impossible in a straight hallway.
    The solver reaches the short cutoff, records an unsolved row, and publishes
    no path or cost. In general, a timeout does not prove infeasibility.
-4. **Check correctness.** The test run covers collisions, legal moves, known
+4. **0:36 — Check correctness.** The test run covers collisions, legal moves, known
    optima, bounded costs, timeouts, CSVs and GIF export. The exact test command
    and the limits of the evidence are in [Verification](verification.md).
-5. **Run a benchmark smoke test.** CBS and ECBS solve 18 small MovingAI runs
+5. **0:45 — Run a benchmark smoke test.** CBS and ECBS solve 18 small MovingAI runs
    on one map at 5, 10, and 15 agents. The analysis writes success, runtime, and
    cost comparisons. This is a pipeline check, not the four-map experiment.
    Follow [Reproduction](reproduce.md) to run both.
