@@ -5,3 +5,15 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .serena/
+
+# Benchmark inputs and outputs (do not commit; see data/README.md)
+data/*
+!data/README.md
+results/*
+!results/figures/
+results/figures/*
+third_party_check/
+
+# Local AI-assistant files (not part of the project)
+CLAUDE.md
+.claude/

@@ -1,0 +1,31 @@
+{
+  "data_dir": "data",
+  "scen_type": "random",
+  "timeout_s": 10,
+  "seed": 0,
+  "jobs": 3,
+  "solvers": [
+    {
+      "algo": "cbs"
+    },
+    {
+      "algo": "ecbs",
+      "w": 1.1
+    }
+  ],
+  "maps": [
+    {
+      "name": "random-32-32-20",
+      "scen_ids": [
+        1,
+        2,
+        3
+      ],
+      "agents": [
+        5,
+        10,
+        15
+      ]
+    }
+  ]
+}
