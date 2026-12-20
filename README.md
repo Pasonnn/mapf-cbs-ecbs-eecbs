@@ -10,7 +10,7 @@ CO5115 Advanced Algorithms, Topic 9. Find collision-free paths for multiple agen
 
 ## Try the demo
 
-[Watch the walkthrough (MP4)](docs/media/mapf-demo.mp4) · [Read the transcript and demo guide](docs/demo.md)
+[Watch the walkthrough (MP4)](docs/media/mapf-demo.mp4) · [More videos and custom runs](docs/demo.md)
 
 With Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run from the repository root:
 
@@ -18,7 +18,7 @@ With Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run from the r
 scripts/demo.sh
 ```
 
-The local example runs all three solvers, compares their costs, and writes path animations, JSON and CSV to `results/demo.*/`. It also shows a timeout on the same corridor without a passing pocket.
+The offline example compares all three solvers and shows a timeout when the passing pocket is removed. Use `scripts/demo.sh --help` to choose a map, agent scenario, solver, or video output. Runs write replays and metrics under `results/demo.*/`.
 
 ## Documentation
 

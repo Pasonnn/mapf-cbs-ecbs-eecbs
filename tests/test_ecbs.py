@@ -106,14 +106,15 @@ def test_bound_on_random_instances(w: float) -> None:
     assert compared > 100
 
 
-def test_large_w_trades_cost_for_fewer_expansions() -> None:
-    # Sanity check that w > 1 is actually used: on the niche corridor a loose bound
-    # may return a worse solution, but never one outside the bound.
+def test_relaxing_w_reduces_expansions_on_passing_pocket() -> None:
     instance = make_instance(
         "corridor_niche_5x2.map", [((0, 0), (4, 0)), ((4, 0), (0, 0))]
     )
-    stats = solve_ecbs(instance, 2.0).stats
-    assert 11 <= stats.soc <= 22
+    exact = solve_ecbs(instance, 1.0).stats
+    relaxed = solve_ecbs(instance, 1.2).stats
+    assert exact.soc == exact.lb == 11
+    assert relaxed.lb <= exact.soc <= relaxed.soc <= 1.2 * relaxed.lb
+    assert relaxed.ct_expanded < exact.ct_expanded
 
 
 def test_unreachable_goal_is_unsolved() -> None:

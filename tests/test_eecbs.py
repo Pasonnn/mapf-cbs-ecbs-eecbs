@@ -3,13 +3,13 @@
 import itertools
 
 import pytest
-from brute_force import random_instance
-from helpers import make_instance
+from brute_force import joint_space_optimal_soc, random_instance
+from helpers import data_path, make_instance
 from test_ecbs import HAND_INSTANCES, RANDOM_FAMILIES
 
 from mapf.cbs import CBSSolver
 from mapf.eecbs import EECBSOptions, EECBSSolver
-from mapf.instance import Instance
+from mapf.instance import Instance, load_instance
 from mapf.validator import validate_solution
 
 TEST_TIMEOUT = 30.0
@@ -70,6 +70,16 @@ def test_bound_on_random_instances(w: float, options: EECBSOptions) -> None:
     for label, instance, optimum in CASES:
         stats = solve_eecbs(instance, w, options).stats
         assert stats.lb <= optimum <= stats.soc <= w * optimum + EPS, label
+
+
+def test_three_agent_demo_matches_joint_space_oracle() -> None:
+    instance = load_instance(data_path("open_3x3.map"), data_path("open_3x3.scen"), 3)
+    optimum = joint_space_optimal_soc(instance)
+    result = solve_eecbs(instance, 1.2, EECBSOptions(True, True, True))
+    stats = result.stats
+    assert stats.soc == optimum == 9
+    assert stats.makespan == 4
+    assert stats.ct_expanded > 1  # The fixture exercises conflict resolution.
 
 
 def test_bypass_is_used() -> None:

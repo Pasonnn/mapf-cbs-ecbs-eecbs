@@ -12,8 +12,8 @@ uv run --locked --extra all ruff check .
 ```
 
 Include both analysis dependencies so the CSV/PDF integration test runs instead
-of being skipped. The recorded run passed all 236 tests with no skips or
-warnings. Ruff passed.
+of being skipped. The walkthrough shows the original 236-test run. The flexible
+demo update passed 248 tests with no skips or warnings, and Ruff passed.
 
 ## What the tests establish
 
@@ -23,7 +23,12 @@ warnings. Ruff passed.
 | CBS optimum | [`test_cbs.py`](../tests/test_cbs.py) checks hand-computed optima, including a crossing (SOC 5) and a passing pocket (SOC 11). It also compares CBS with a separate [joint-state oracle](../tests/brute_force.py) on seeded instances with 2–4 agents, and requires cases that actually branch. |
 | ECBS and EECBS | [`test_ecbs.py`](../tests/test_ecbs.py) and [`test_eecbs.py`](../tests/test_eecbs.py) check hand-computed cases and compare seeded cases with CBS at `w = 1.01, 1.05, 1.1, 1.2`. They check valid paths, costs, and `lower bound <= CBS optimum <= returned SOC <= w × lower bound`; EECBS exercises all eight enhancement combinations. The hand-computed cases provide an independent reference as well. [`test_low_level_focal.py`](../tests/test_low_level_focal.py) also checks bounded search against space-time A* under constraints. |
 | Failure cases | Solver tests distinguish an unreachable goal from a search cutoff. [`test_cli.py`](../tests/test_cli.py) checks that unsuccessful searches log no costs, invalid requests write no row, and valid paths export with the documented coordinates. |
-| Reproduction | [`test_benchmark_scripts.py`](../tests/test_benchmark_scripts.py) checks early stopping, resume without duplicate rows, memory capture, and the actual success rates and cost gap on a fixture with both solved and unsolved runs. [`test_visualization.py`](../tests/test_visualization.py) solves a fixture and checks that the exported path produces a multi-frame GIF. |
+| Reproduction | [`test_benchmark_scripts.py`](../tests/test_benchmark_scripts.py) checks early stopping, resume without duplicate rows, memory capture, and the actual success rates and cost gap on a fixture with both solved and unsolved runs. [`test_visualization.py`](../tests/test_visualization.py) checks full grid dimensions, plotted positions after an agent parks at its goal, GIF frame count and playback interval, older exports, invalid inputs, and the missing-FFmpeg error. |
+
+The passing-pocket test checks that relaxing ECBS from `w=1` to `w=1.2`
+reduces expansions without violating the bound. The three-agent replay fixture
+checks that EECBS branches, has SOC 9 against the joint-state oracle, and
+finishes at tick 4.
 
 These are finite checks, not a proof of optimality or the `w` bound. Random
 bound comparisons use cases with a usable optimal reference and require a

@@ -48,20 +48,23 @@ def test_unsolved_row_has_empty_cost_fields(tmp_path) -> None:
         "0\tcorridor_5x1.map\t5\t1\t0\t0\t4\t0\t4\n"
         "0\tcorridor_5x1.map\t5\t1\t4\t0\t0\t0\t4\n"
     )
+    paths = tmp_path / "paths.json"
     code, out = run(
         tmp_path, "--agents", "2", "--algo", "cbs", "--timeout", "0.3",
-        scen=str(scen), map_name="corridor_5x1.map",
+        "--paths", str(paths), scen=str(scen), map_name="corridor_5x1.map",
     )  # fmt: skip
     assert code == 0
     (row,) = read_rows(out)
     assert row["solved"] == "0"
     assert row["soc"] == row["lb"] == row["subopt"] == row["makespan"] == ""
+    assert not paths.exists()
 
 
 def test_writes_paths_for_visualization(tmp_path) -> None:
     paths_file = tmp_path / "paths.json"
     run(tmp_path, "--agents", "1", "--algo", "cbs", "--paths", str(paths_file))
     data = json.loads(paths_file.read_text())
+    assert data["shape"] == [4, 6]
     assert data["paths"][0][0] == [0, 0]  # (row, column) of the start
     assert data["paths"][0][-1] == [3, 5]
     assert [1, 1] in data["obstacles"]
@@ -104,7 +107,13 @@ def test_ecbs_row_records_w_and_bound(tmp_path) -> None:
     assert float(row["subopt"]) == pytest.approx(soc / lb, abs=1e-6)
 
 
-def test_w_below_one_writes_nothing(tmp_path) -> None:
-    code, out = run(tmp_path, "--agents", "1", "--algo", "ecbs", "--w", "0.5")
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [("--w", "0.5"), ("--w", "nan"), ("--w", "inf"),
+     ("--timeout", "0"), ("--timeout", "-1"), ("--timeout", "inf"),
+     ("--timeout", "nan")],
+)  # fmt: skip
+def test_invalid_bound_or_timeout_writes_nothing(tmp_path, flag, value) -> None:
+    code, out = run(tmp_path, "--agents", "1", "--algo", "ecbs", flag, value)
     assert code == 2
     assert not out.exists()

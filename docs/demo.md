@@ -1,20 +1,17 @@
 # Demo
 
-[Watch the 55-second walkthrough (MP4)](media/mapf-demo.mp4) ·
-[Download the video](https://github.com/Pasonnn/mapf-cbs-ecbs-eecbs/raw/refs/heads/main/docs/media/mapf-demo.mp4)
+## Watch
 
-The captioned walkthrough shows actual solver output, tests, and a MovingAI
-smoke run. The source commit is shown in the video, and the
-[transcript](#walkthrough-transcript) also works without watching it.
+| Clip | What to look for |
+| --- | --- |
+| [Captioned walkthrough (55 s)](media/mapf-demo.mp4) | Two agents use the passing pocket, then CBS reaches the cutoff without it. The final segment is a MovingAI **smoke** run, not the full benchmark. [Transcript](#walkthrough-transcript). |
+| [Three-agent EECBS crossing (8 s)](media/three-agent-crossing.mp4) | Agents starting on the right, top and left enter the center at ticks 1, 2 and 3 respectively. SOC is 9 and makespan is 4. |
+| [CBS vs. ECBS on MovingAI (22.5 s)](media/movingai-cbs-vs-ecbs.mp4) | The same map and tasks replay side by side. CBS returns SOC 435; ECBS at `w=1.2` returns 436 while expanding fewer constraint-tree nodes. This is one case, not a general speedup claim. |
 
 ![CBS replay of two agents passing in a corridor with a side pocket](media/corridor-swap.gif)
 
-The [CO5115 brief, §6.1](https://github.com/Pasonnn/mapf-cbs-ecbs-eecbs/blob/536cdc342cba9557d26a8198b963fbcd91290d9c/docs/course-materials/Advanced_Algorithms_Project_Topics_EN.pdf)
-requires a **15–20 minute team presentation** with a demo **or** illustrative
-results. Every member presents their own part for at least 5 minutes, with their
-name shown. This clip can be used in the presentation; it is not the presentation.
-The course accepts a video file or a link viewable without login. This repository
-is private, so submit the final presentation file or host it at a no-login link.
+If a clip does not play in the repository viewer, download it or open the local
+file under `docs/media/`.
 
 ## Run it locally
 
@@ -35,22 +32,82 @@ creates a new `results/demo.*/` folder on each run:
 | `solved.csv` | SOC, lower bound, makespan, expanded nodes, and runtime for all three solvers. |
 | `timeout.csv` | CBS at a 0.3 s cutoff when the side pocket is removed. Expect `solved=0` and empty cost fields. |
 
-To solve and animate another instance, replace the map, scenario, or solver:
+## Choose a map and agents
+
+Run the three-agent crossing without downloading benchmark data:
 
 ```bash
-mkdir -p results/custom
-uv run --locked python -m mapf.cli \
-    --map tests/data/tiny_6x4.map --scen tests/data/tiny_6x4.scen \
-    --agents 3 --algo ecbs --w 1.1 --timeout 10 --seed 0 \
-    --out results/custom/solver.csv --paths results/custom/paths.json
-MPLBACKEND=Agg uv run --locked --extra visual python -m mapf.visualization \
-    results/custom/paths.json --save results/custom/paths.gif
+scripts/demo.sh \
+    --map tests/data/open_3x3.map --scen tests/data/open_3x3.scen \
+    --agents 3 --algo eecbs --w 1.2 --prioritize-conflicts --bypass --wdg
 ```
 
-Omit `--save` and `MPLBACKEND=Agg` to open a window on a desktop with a GUI
-backend. On a headless machine, keep `--save` and open the GIF locally.
-For EECBS feature comparisons, run `--algo eecbs` with or without
-`--prioritize-conflicts`, `--bypass`, and `--wdg`.
+The script prints the replay path. Open `replay.gif` in a browser; add `--video`
+for `replay.mp4` when FFmpeg is on `PATH`. Each custom run keeps its metrics in
+`run.csv` and, if solved, its paths in `paths.json`. Unsolved runs have no replay.
+The demo defaults to a 10 s solver budget and seed 0; override them with `--timeout`
+and `--seed`. Toggle the three EECBS switches to compare variants; this small
+crossing is not an ablation study. The grid shows up to 1,000,000 cells.
+
+- Change `--agents` to take the first K tasks from the scenario. For custom
+  tasks, copy and edit `tests/data/open_3x3.scen`. After `version 1`, each row is
+  `bucket map width height start_x start_y goal_x goal_y reference_distance`.
+  Use zero-based coordinates (`x` is column, `y` is row from the top). Choose
+  distinct starts and distinct goals on passable cells; the last field is for
+  reference and does not guide the solver.
+- Change `--map` and `--scen` together. For a hand-drawn map, copy
+  `tests/data/open_3x3.map`, use `.` for open cells and `@` for walls, and update the
+  dimensions in both files. The name in a scenario row should match its map.
+
+To replay without solving again, substitute your run directory below. Omit
+`--save` and `MPLBACKEND=Agg` to open a window on a desktop with a GUI backend.
+
+```bash
+MPLBACKEND=Agg uv run --locked --extra visual python -m mapf.visualization \
+    results/demo.XXXXXX/paths.json --interval 300 --save results/faster.gif
+```
+
+## Reproduce the MovingAI comparison
+
+```bash
+scripts/download_benchmark.sh
+map=data/maps/random-32-32-20.map
+scen=data/scens/random-32-32-20-random-14.scen
+for algo in cbs ecbs; do
+    scripts/demo.sh --map "$map" --scen "$scen" --agents 20 --algo "$algo" \
+        --w 1.2 --timeout 60 --seed 0
+done
+```
+
+Both replays use scenario 14 and the first 20 agents. CBS ignores `--w` and
+records `1.0`. Both finish at tick 38. CBS expands 2,702 constraint-tree nodes;
+ECBS expands 1 in this example. The ECBS cost is `436 / 435 ≈ 1.0023` times the
+CBS optimum (about 0.23% higher); the setting `w=1.2` is a bound, not the expected
+cost increase. Add `--video` to export each run as MP4. Keep the saved clips ready
+so the presentation does not depend on downloading or solving during recording.
+
+## Presentation checklist
+
+The [CO5115 brief, Topic 9 and §§6.1–6.2](https://github.com/Pasonnn/mapf-cbs-ecbs-eecbs/blob/536cdc342cba9557d26a8198b963fbcd91290d9c/docs/course-materials/Advanced_Algorithms_Project_Topics_EN.pdf)
+requires a **15–20 minute team video**. Each member presents their own part for
+at least five minutes with their name on screen. Include a demo or illustrative
+results. These clips are inserts, not the team submission. Submit the final
+video file or a no-login link; this repository is private.
+
+- **Explain the algorithms.** Use the pocket or crossing to show vertex conflicts,
+  edge swaps, CBS branching and space-time A*. Explain why CBS is optimal, why
+  MAPF is NP-hard, how the constraint tree can grow, and how ECBS enforces its
+  focal-search bound. See [MAPF theory](mapf-theory.md).
+- **Show the experiment.** Topic 9 requires CBS and ECBS or EECBS at
+  `w=1.01–1.2`, at least three MovingAI maps, increasing agent counts, 25
+  scenarios per level, and a 60 s cutoff. Use the
+  [audited four-map CBS/ECBS run](verification.md#full-movingai-benchmark) to show
+  success rate, runtime, SOC and suboptimality. The single replay illustrates
+  the trade-off; it does not replace the benchmark or comparison with the paper.
+- **Reproduce the evidence.** Show a command from the README, the fixed seed and
+  [test assertions](verification.md#what-the-tests-establish). The solver tests
+  establish more than the clips do. Present EECBS separately from the full sweep,
+  and check that graders can access the README and source.
 
 ## Walkthrough transcript
 
