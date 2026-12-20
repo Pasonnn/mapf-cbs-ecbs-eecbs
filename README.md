@@ -18,7 +18,7 @@ With Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run from the r
 scripts/demo.sh
 ```
 
-The offline example runs all three solvers, compares their costs, and writes path animations, JSON and CSV to `results/demo.*/`. It also shows a timeout on the same corridor without a passing pocket.
+The local example runs all three solvers, compares their costs, and writes path animations, JSON and CSV to `results/demo.*/`. It also shows a timeout on the same corridor without a passing pocket.
 
 ## Documentation
 

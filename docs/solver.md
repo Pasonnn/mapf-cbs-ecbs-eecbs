@@ -71,27 +71,5 @@ what each check establishes. See [Demo](demo.md) to animate CLI output.
 
 ## Benchmarks
 
-```bash
-scripts/download_benchmark.sh                       # data/maps, data/scens (git-ignored)
-uv run python scripts/run_benchmark.py --config scripts/configs/smoke.json \
-    --out results/smoke.csv                         # ~1 minute
-uv run python scripts/run_benchmark.py --config scripts/configs/full.json \
-    --out results/benchmark.csv --jobs 4            # several hours, resumable
-uv run --with pandas --with scipy --extra visual python scripts/analyze.py \
-    results/benchmark.csv --out results             # results/tables, results/figures
-```
-
-- `full.json`: empty-32-32, random-32-32-20, den312d, warehouse-10-20-10-2-1;
-  scenarios 1-25; CBS and ECBS with `w` in {1.01, 1.05, 1.1, 1.2}; 60 s timeout.
-  Agent counts per map are listed in the config. Each (map, solver) stops at the
-  first `k` where no scenario is solved, so the worst case is roughly
-  `groups x 2 failing levels x 25 runs x 60 s / jobs`, about 4 h with 4 jobs.
-- Runs execute in separate processes. `peak_mem_kb` is the child's `ru_maxrss`;
-  runs still alive 10 s after the timeout are killed and recorded as unsolved.
-- Re-running the same command skips runs already in the CSV.
-- `results/env.txt` records the commit, Python version, CPU, RAM, jobs and timeout.
-  Parallel jobs share the CPU, so keep `--jobs` at or below the physical core count
-  and report it with the results.
-- `analyze.py` counts unsolved runs as the timeout when computing runtime
-  quantiles and Wilcoxon tests, and shows a median only when at least half of the
-  runs are solved.
+See [Reproduction](reproduce.md) for downloading MovingAI inputs, the smoke and
+full configurations, analysis outputs, and the optional reference check.

@@ -1,3 +1,5 @@
+import json
+
 import matplotlib
 import pytest
 from helpers import data_path
@@ -43,3 +45,13 @@ def test_solver_path_export_to_animated_gif(tmp_path) -> None:
     with Image.open(movie) as image:
         assert image.format == "GIF"
         assert image.n_frames == 8  # timestep 0 through the optimal makespan of 7
+
+
+def test_visualization_rejects_malformed_coordinates(tmp_path, capsys) -> None:
+    paths = tmp_path / "invalid.json"
+    paths.write_text(json.dumps({"obstacles": [], "paths": [[[0, "bad"]]]}))
+    with pytest.raises(SystemExit) as error:
+        main([str(paths), "--save", str(tmp_path / "paths.gif")])
+    assert error.value.code == 2
+    assert "expected [row, column] pairs" in capsys.readouterr().err
+    assert not (tmp_path / "paths.gif").exists()

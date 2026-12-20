@@ -12,7 +12,8 @@ uv run --locked --extra all ruff check .
 ```
 
 Include both analysis dependencies so the CSV/PDF integration test runs instead
-of being skipped. A full run should have no skips.
+of being skipped. The recorded run passed all 236 tests with no skips or
+warnings. Ruff passed.
 
 ## What the tests establish
 

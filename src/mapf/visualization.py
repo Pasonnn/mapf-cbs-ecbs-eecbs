@@ -87,13 +87,22 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("paths", type=Path, help="JSON exported by mapf.cli --paths")
     parser.add_argument("--save", type=Path, metavar="FILE.gif", help="save as GIF")
     args = parser.parse_args(argv)
-    if args.save and args.save.suffix.lower() != ".gif":
+    if args.save and args.save.suffix != ".gif":
         parser.error("--save requires a .gif filename")
 
     try:
         data = json.loads(args.paths.read_text())
-        obstacles = {tuple(cell) for cell in data["obstacles"]}
-        figure, animation = animate_paths(obstacles, data["paths"])
+        paths, obstacles = data["paths"], data["obstacles"]
+        if not isinstance(paths, list) or not isinstance(obstacles, list):
+            raise ValueError("paths and obstacles must be lists")
+        for path in [obstacles, *paths]:
+            if not isinstance(path, list) or any(
+                not isinstance(cell, list) or len(cell) != 2
+                or any(type(coord) is not int or coord < 0 for coord in cell)
+                for cell in path
+            ):
+                raise ValueError("expected [row, column] pairs with non-negative ints")
+        figure, animation = animate_paths({tuple(cell) for cell in obstacles}, paths)
     except (OSError, ValueError, TypeError, KeyError) as error:
         parser.error(f"cannot read paths: {error}")
     try:

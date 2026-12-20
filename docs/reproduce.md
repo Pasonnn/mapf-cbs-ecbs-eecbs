@@ -41,7 +41,9 @@ and ECBS with `w` in {1.01, 1.05, 1.1, 1.2}, a 60 s timeout per run, and the age
 counts per map. Each (map, solver) stops at the first agent count where no
 scenario is solved. Later levels are **not run**, not zero-success results.
 Allow several hours for the full sweep. `env.txt` next to the CSV records the
-machine, Python version, commit, timeout and number of parallel jobs.
+machine, Python version, commit, timeout and number of parallel jobs. Runs execute
+in separate processes so the runner can record their peak memory. Processes that
+overrun the timeout grace period are killed and recorded as unsolved.
 
 ## 4. Tables and figures
 
@@ -51,7 +53,9 @@ MPLBACKEND=Agg uv run --locked --with pandas --with scipy --extra visual \
 ```
 
 For the smoke run, substitute `results/smoke/smoke.csv` and `results/smoke`.
-Paths below are relative to the selected output directory.
+Analysis uses the timeout for unsolved runs in runtime comparisons, and omits the
+median when fewer than half of the runs solve. Paths below are relative to the
+selected output directory.
 
 | Output | Content |
 |---|---|

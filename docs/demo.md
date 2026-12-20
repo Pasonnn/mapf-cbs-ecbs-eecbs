@@ -1,14 +1,20 @@
 # Demo
 
-[Play or download the walkthrough (MP4)](media/mapf-demo.mp4). It is a short,
-captioned recording of actual solver output, tests, and a MovingAI smoke run.
-The [transcript](#walkthrough-transcript) below also works without the video.
+[Watch the 55-second walkthrough (MP4)](media/mapf-demo.mp4) ·
+[Download the video](https://github.com/Pasonnn/mapf-cbs-ecbs-eecbs/raw/refs/heads/main/docs/media/mapf-demo.mp4)
+
+The captioned walkthrough shows actual solver output, tests, and a MovingAI
+smoke run. The source commit is shown in the video, and the
+[transcript](#walkthrough-transcript) also works without watching it.
+
+![CBS replay of two agents passing in a corridor with a side pocket](media/corridor-swap.gif)
 
 The [CO5115 brief, §6.1](https://github.com/Pasonnn/mapf-cbs-ecbs-eecbs/blob/536cdc342cba9557d26a8198b963fbcd91290d9c/docs/course-materials/Advanced_Algorithms_Project_Topics_EN.pdf)
 requires a **15–20 minute team presentation** with a demo **or** illustrative
 results. Every member presents their own part for at least 5 minutes, with their
 name shown. This clip can be used in the presentation; it is not the presentation.
-The course accepts a video file or a link viewable without login.
+The course accepts a video file or a link viewable without login. This repository
+is private, so submit the final presentation file or host it at a no-login link.
 
 ## Run it locally
 
@@ -19,8 +25,8 @@ scripts/demo.sh
 ```
 
 No MovingAI download is needed for this example. The script uses two hand-built
-fixtures in [`tests/data/`](../tests/data/) and prints a new `results/demo.*/`
-folder on each run:
+fixtures in [`tests/data/`](../tests/data/). It prints a solver comparison and
+creates a new `results/demo.*/` folder on each run:
 
 | Output | What it shows |
 | --- | --- |
