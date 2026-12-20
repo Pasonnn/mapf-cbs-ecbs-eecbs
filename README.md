@@ -25,7 +25,7 @@ The local example runs all three solvers, compares their costs, and writes path 
 - [Setup and development](docs/setup.md) · [Test coverage and verification](docs/verification.md)
 - [Solver conventions, CLI, and output fields](docs/solver.md) · [MAPF theory](docs/mapf-theory.md)
 - [MovingAI benchmarks, analysis, and optional reference cross-check](docs/reproduce.md)
-- [Course materials](docs/course-materials/README.md)
+- [Course materials](docs/course-materials/README.md) · [Draft report and build instructions](report/README.md)
 
 ## Team
 

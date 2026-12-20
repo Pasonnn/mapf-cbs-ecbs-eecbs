@@ -1,0 +1,514 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=23mm]{geometry}
+\usepackage{lmodern,amsmath,booktabs,tabularx,pgfplots}
+\usetikzlibrary{arrows.meta}
+\pgfplotsset{compat=1.18}
+\usepackage[colorlinks=true,allcolors=teal!65!black]{hyperref}
+
+\definecolor{ink}{HTML}{152838}
+\definecolor{deepblue}{HTML}{275985}
+\definecolor{deepteal}{HTML}{006C66}
+\definecolor{burntorange}{HTML}{A44920}
+\hypersetup{pdftitle={Optimal and Bounded-Suboptimal Multi-Agent Path Finding},
+  pdfauthor={CO5115 Topic 9 project team}}
+\setlength{\emergencystretch}{2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\pgfplotsset{
+  benchmark panel/.style={
+    width=0.96\linewidth, axis line style={black!55},
+    label style={font=\small}, tick label style={font=\footnotesize},
+    title style={font=\small\bfseries},
+    grid=major, major grid style={black!12},
+    legend style={font=\scriptsize, draw=none, fill=white},
+    every axis plot/.append style={thick, mark size=1.6pt},
+  },
+  runtime panel/.style={
+    benchmark panel, height=5.1cm, xmin=9, xmax=165, ymin=0.004, ymax=78,
+    xtick={10,20,40,80,150}, xticklabels={10,20,40,80,150},
+    ytick={0.01,0.1,1,10,60}, yticklabels={0.01,0.1,1,10,60},
+    xlabel={Agents $k$}, legend pos=north west,
+  },
+  success panel/.style={
+    benchmark panel, height=3.9cm, xmin=7, xmax=154, ymin=-5, ymax=105,
+    xtick={10,40,70,100,130,150}, ytick={0,50,100}, legend pos=south west,
+  },
+}
+\newcommand{\successplot}[3][]{%
+  \begin{minipage}[t]{0.49\linewidth}\centering
+    \begin{tikzpicture}
+      \begin{axis}[success panel, title={\texttt{#2}}, #1]
+        #3
+      \end{axis}
+    \end{tikzpicture}\par
+  \end{minipage}%
+}
+\newcommand{\benchmarklegend}{%
+  \begin{tikzpicture}[baseline=(current bounding box.center), font=\footnotesize]
+    \draw[deepblue, thick] (0,0) -- (.60,0) node[black,right]{CBS};
+    \draw[burntorange, thick, densely dashed] (1.85,0) -- (2.45,0)
+      node[black,right]{ECBS $w=1.01$};
+    \draw[deepteal, thick, dashdotted] (5.05,0) -- (5.65,0)
+      node[black,right]{ECBS $w=1.20$};
+  \end{tikzpicture}%
+}
+\input{evidence.tex}
+
+\begin{document}
+{\small\sffamily\bfseries\color{deepteal} CO5115 / ADVANCED ALGORITHMS / TOPIC 9\par}
+\vspace{0.35em}
+{\huge\bfseries\color{ink} Optimal and Bounded-Suboptimal\\[-0.06em]
+Multi-Agent Path Finding\par}
+\vspace{0.35em}
+{\large CBS, ECBS, and EECBS on MovingAI grids\par}
+{\small Draft for team review \enspace\textbullet\enspace December 2026\par}
+\vspace{0.8em}
+
+\textbf{Abstract.} We implement Conflict-Based Search (CBS) as an exact
+baseline and evaluate Enhanced CBS (ECBS) at four cost bounds on four MovingAI
+maps. Under a 60-second limit, $w=1.2$ ECBS solved every scenario at each map's
+largest tested agent count (120 or 150). Across 258 instances solved by both
+CBS and ECBS at that bound, the mean cost gap was 0.22\%. A separate
+Explicit Estimation CBS (EECBS) ablation found that weighted dependency graphs
+reduced search on some 30-agent instances but added runtime on this batch.
+
+\section{Introduction}
+Multi-agent path finding (MAPF) asks several agents to reach assigned goals
+without colliding. Joint-state search is exact but searches combinations of
+agent positions. CBS instead plans agents individually and branches only on
+observed conflicts; its constraint tree can still grow exponentially~\cite{cbs}.
+Planning agents in a fixed priority order avoids this tree, but a poor early
+choice can block a feasible solution. ECBS uses focal queues to allow
+higher-cost paths in exchange for more flexible search~\cite{ecbs}. EECBS
+adds learned estimates of cost and effort while keeping a separate
+certificate~\cite{eecbs}.
+We ask how much a cost allowance buys under a fixed time limit and when a
+stronger heuristic pays for its own computation.
+
+\section{Problem formulation and complexity}
+The input is an undirected four-neighbor graph $G=(V,E)$ of passable grid cells
+and $k$ labeled start--goal pairs $(s_i,g_i)$. Starts are distinct, as are
+goals. At integer tick $t$, agent $i$ occupies $p_i(t)$ and may wait or traverse
+one edge to reach $p_i(t+1)$. A feasible output is one path per agent,
+starting at $s_i$ and staying at $g_i$ from its final arrival $a_i$ onward.
+For all $i\ne j$, paths must avoid both a vertex conflict
+($p_i(t)=p_j(t)$) and an edge swap
+($p_i(t)=p_j(t+1)$ and $p_j(t)=p_i(t+1)$).
+We minimize sum of costs $C=\sum_i a_i$; waiting before final arrival counts,
+waiting afterward does not. Makespan $\max_i a_i$ is reported, not optimized.
+
+Optimal MAPF is NP-hard for total arrival time on graphs~\cite{yu}; it remains
+NP-hard on four-neighbor grids. Geft shows that even deciding whether every
+agent can attain its individual shortest-path cost on such a grid is
+NP-hard~\cite{geft}. This is the special case with a sum-of-costs budget equal
+to the sum of the individual distances.
+
+\section{Algorithms and implementation}
+\label{sec:algorithms}
+A constraint-tree (CT) node $N$ stores its constraints, current paths, and
+conflicts. A vertex conflict forbids one agent from that cell and tick in each
+child. An edge conflict instead forbids the corresponding directed move.
+Only the constrained agent is replanned. Figure~\ref{fig:branch} gives the
+shared loop and a vertex split.
+
+\begin{figure}[tbp]
+\centering
+\begin{minipage}[c]{0.50\linewidth}
+\small\raggedright
+\begin{tabbing}
+\hspace{1.1em}\=\hspace{1.1em}\=\kill
+Plan root paths; fail if any is infeasible.\\
+Enqueue root.
+\textbf{while} frontier is nonempty and budget remains:\\
+\> Select a CT node $N$.\\
+\> \textbf{if} no conflicts: return $N$'s paths.\\
+\> Pick a conflict and form two constraints.\\
+\> \textbf{for each} candidate child:\\
+\>\> Replan the constrained agent.\\
+\>\> Skip if no path; otherwise update conflicts.\\
+\>\> If bypass applies, requeue revised $N$; stop split.\\
+\> Enqueue surviving children when no bypass applies.\\
+Return unsolved.
+\end{tabbing}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.47\linewidth}
+\centering
+\begin{tikzpicture}[
+  box/.style={align=center, rounded corners=3pt, draw=deepblue!75,
+    fill=deepblue!6, font=\small, inner sep=6pt},
+  branch/.style={-{Stealth[length=2.2mm]}, thick, draw=deepblue}]
+  \node[box] (root) at (0,0) {Agents $i$ and $j$ both at $v$\\at tick $t$};
+  \node[box] (a) at (-1.65,-1.8) {Forbid $(i,v,t)$\\Replan $i$};
+  \node[box] (b) at (1.65,-1.8) {Forbid $(j,v,t)$\\Replan $j$};
+  \draw[branch] ([xshift=-5mm]root.south) -- (a.north);
+  \draw[branch] ([xshift=5mm]root.south) -- (b.north);
+\end{tikzpicture}
+\end{minipage}
+\caption{Shared high-level search (left) and a vertex split (right).
+The bypass step is optional and used only by EECBS.}
+\label{fig:branch}
+\end{figure}
+
+\begin{samepage}
+\textbf{CBS.} Space-time A* starts at $(s_i,0)$ and pops the smallest
+$f=t+h(v)$, where $h$ is the static BFS distance to the goal. If the state
+is a goal after its last vertex restriction, reconstruct the path via parent
+indices. Otherwise, if $t$ is below the horizon, push the unvisited legal
+wait and move successors at $t+1$. A constraint table rules out forbidden
+cells and moves. The high level selects the CT node with the least path cost
+$C(N)$, breaking ties by fewer conflicts and then insertion order.\par
+\end{samepage}
+
+\textbf{ECBS.} Low-level OPEN is ordered by $f=g+h$. FOCAL admits states with
+$f\le w f_{\min}$ and prefers fewer conflicts with other current paths using
+a conflict-avoidance table. On reaching the goal it reports its cost $c_i$ and
+$l_i=f_{\min}$. The high level takes $L(N)=\sum_i l_i$ and
+$L=\min_{N\in\mathrm{OPEN}} L(N)$, and chooses the fewest-conflict node among
+those with $C(N)\le wL$. Children retain valid inherited lower bounds if
+these are tighter than the newly computed ones.
+
+\textbf{EECBS.} The low level is the same as ECBS. At the high level CLEANUP
+orders nodes by the admissible key $L(N)$, OPEN by the estimated cost $\hat f$,
+and FOCAL by estimated remaining effort $\hat d$ among nodes with
+$\hat f\le wL$. Here $L$ is the minimum CLEANUP key. Running averages of
+one-step cost and conflict-count errors inform $\hat f$ and $\hat d$.
+Estimates are fixed at insertion. Choose the FOCAL head if its actual
+$C(N)\le wL$; otherwise try the OPEN head with the same check; otherwise take
+the CLEANUP head.
+
+\textbf{Optional enhancements.} A multi-valued decision diagram (MDD) records
+constrained paths at the current path cost. Conflict prioritization tries
+conflicts forced for both agents before those forced for one or neither.
+Bypass adopts a candidate child's path at the parent only if it costs no more
+and strictly reduces conflicts, without adopting the new restriction.
+Symmetry reasoning, not implemented here, groups repeated conflicts caused
+by equivalent path choices, such as opposing traversals of a narrow corridor,
+into a single split~\cite{eecbs}. The weighted dependency graph (WDG) uses
+$\delta_{ij}=C^*_{ij}-c_i^*-c_j^*$ for a conflicting pair, where $C^*_{ij}$
+is its optimal joint cost under the node's constraints and $c_i^*,c_j^*$ are
+the individual optima. For any feasible plan, extras $x_i=c_i-c_i^*\ge0$
+satisfy $x_i+x_j\ge\delta_{ij}$. Minimizing $\sum_i x_i$ over these
+inequalities yields a lower bound $h_{\!\mathrm{WDG}}$ on the total extra cost~\cite{wdg}.
+Pair searches use a 64-expansion limit and a nominal 1\,s budget. An unresolved
+pair contributes zero; components with more than eight vertices use a greedy
+disjoint-edge bound. Both choices preserve admissibility.
+EECBS uses $L(N)=\max(\sum_i l_i+h_{\!\mathrm{WDG}}(N),L(\mathrm{parent}))$,
+with a zero parent floor at the root.
+
+\section{Algorithm analysis}
+\label{sec:analysis}
+\textbf{Soundness and search coverage.} Paths always satisfy the node's own
+constraints; a conflict-free node therefore gives a feasible joint plan.
+Any feasible plan consistent with a parent obeys at least one of the two new
+restrictions, because it cannot realize both sides of the conflict. An
+individually infeasible child cannot contain that plan. Bypass leaves the
+parent's constraints unchanged and therefore preserves its feasible set.
+Consequently, before each selection, some frontier node is compatible with
+an optimal plan, provided one exists.
+
+\textbf{Cost guarantees.} Static BFS distances ignore time constraints and
+are consistent: one tick lowers distance by at most one. Thus A* returns an
+individually optimal feasible path. Their sum is an admissible CBS node key;
+a conflict-free node selected by minimum key achieves that key and is optimal.
+For low-level focal search, an optimal-path frontier state gives
+$f_{\min}\le c_i^*$, and any selected goal obeys
+$c_i\le w f_{\min}=w l_i$. Thus $C(N)\le w\sum_i l_i\le wL(N)$; the inequality
+also survives bypass. For a CT node compatible with a globally optimal plan,
+$L(N)\le C^*$ even with WDG and the inherited floor. Thus $L\le C^*$.
+ECBS only selects nodes with $C(N)\le wL$. EECBS checks the same gate for
+FOCAL and OPEN, and at the CLEANUP head $L(N)=L$ so the gate holds by the
+node invariant. Every returned cost therefore satisfies
+$C\le wL\le wC^*$, not $w^2C^*$.
+
+\textbf{Termination.} After the last affected tick $T_c$ (or tick~0 without
+constraints), a shortest static suffix requires at most $|V|-1$ moves.
+Any feasible single-agent problem thus has a feasible arrival by
+$H=T_c+|V|$, making each low-level search finite. On solvable instances without
+cutoffs, selected nodes have $C(N)\le wC^*$ ($w=1$ for CBS), so all conflicts
+and imposed restrictions along those branches lie in a finite time window.
+A restriction cannot be added twice on one branch: the current paths already
+obey it. Bypass cannot cycle because the conflict count strictly drops.
+These searches are solution-complete without cutoffs; on infeasible instances
+an unlimited CT search need not exhaust its frontier. A timeout is not a
+proof of infeasibility.
+
+\textbf{Time and space.} Let $A$ be the grid area including walls,
+$S=|V|(H+1)$ the low-level state bound, $T$ the longest path length in stored
+positions, $q$ the number of stored conflicts, $d$ the CT depth and $N_g$ the
+number of CT nodes generated. Static BFS tables take $O(kA)$ time and space.
+At most five predecessor states can generate copies of a state. With binary
+heaps, unique goals, and expected constant-time hash lookups, a low-level
+search costs $O(S\log(S+1))$ time and $O(S)$ search space; focal search also builds an
+$O(kT)$ conflict-avoidance table. The root's pairwise scan costs $O(k^2 T)$.
+Per child, collecting constraints costs $O(d)$ time and space; updating
+conflicts costs $O(q+kT)$ time. It filters the old list and rescans pairs
+involving the replanned agent. The heap term is $O(\log(N_g+1))$ per queue
+entry, including lazy cleanup and promotion; one expansion can drain many
+entries. Each child stores a parent link, one restriction, $k$ path references,
+one new path and a conflict list: $O(k+T+q)$ space before optional caches. The binary CT can have up to $2^{d+1}-1$ nodes through
+depth $d$, so total work and storage can grow exponentially with depth.
+
+EECBS adds up to $O(k|V|T)$ time and cache space for MDDs per CT node and sorts
+$q$ conflicts in $O(q\log(q+1))$ time for prioritization. WDG adds up to $k$
+single-agent optimum searches and $O(k^2)$ bounded pair searches on cache
+misses, with $O(k^2)$ cache space per node. Exact cover checks up to $(M+1)^s$
+assignments for a component of size $s$ and maximum edge weight $M$; larger
+components use a greedy matching. Neither heuristic removes the exponential CT.
+
+\section{Experiments}
+\label{sec:experiments}
+\textbf{Protocol.} We ran CBS and ECBS ($w\in\{1.01,1.05,1.10,1.20\}$) on
+four MovingAI maps~\cite{movingai} with random scenario IDs 1--25, the first
+$k$ tasks in each file, seed~0, and a 60\,s wall-clock solver budget. Each
+series starts at $k=10$, increases by 10, and stops after its first
+0/25 batch. The configured maximum is 150 on \texttt{empty-32-32} and
+120 on the other maps. The deterministic solver settings and weight grid
+were fixed in the experiment configuration; no weight was chosen by tuning
+on these scenarios. The sweep (commit \texttt{896dd51}) took about
+4\,h\,20\,min on an AMD Ryzen AI 7 H 350 with 16 logical CPUs, 30.6\,GiB
+reported RAM, Linux~6.12, CPython~3.13.5 and four worker processes. The solver
+uses no third-party dependencies. See the reproduction commands for the
+pinned analysis environment.
+
+\textbf{Metrics.} Success is solved/attempted. Runtime summaries show median
+and interquartile range (IQR), assigning 60\,s to cutoff runs; where fewer
+than half solve we omit the runtime median from scaling plots. Memory is the
+median of per-process peak resident set sizes, including cutoff runs. SOC is
+reported only for successful runs. On jointly solved tasks, the true relative
+cost gap is $C/C_{\mathrm{CBS}}-1$; $C/L$ is a separate upper certificate on the
+cost ratio when $L>0$. We compare timings only on matched tasks with a paired
+Wilcoxon signed-rank test, and treat repeated scenario IDs across $k$ as
+related, not independent samples for inference.
+
+\subsection{Success, runtime scaling, and memory}
+Of 6,375 configured runs, 5,350 started and 4,459 solved. The other 891
+started runs reached the cutoff; 1,025 were not started after eight early
+stops. Figure~\ref{fig:success} shows success as $k$ grows. ECBS at $w=1.2$
+solved 25/25 at every tested level, including each map's maximum.
+Table~\ref{tab:success} compares all weights at a common level.
+
+\begin{figure}[tbp]
+\centering
+\successplot[ylabel={Success (\%)}]{empty-32-32}{\EmptySuccess}\hfill
+\successplot{random-32-32-20}{\RandomSuccess}\par\smallskip
+\successplot[ylabel={Success (\%)}, xlabel={Agents $k$}]{den312d}{\DungeonSuccess}\hfill
+\successplot[xlabel={Agents $k$}]{warehouse-10-20-10-2-1}{\WarehouseSuccess}\par\smallskip
+\benchmarklegend
+\caption{Success across 25 scenarios per level at representative weights.
+Curves stop after the first 0/25 batch or at the configured limit.
+Unrun levels are not failures.}
+\label{fig:success}
+\end{figure}
+
+\begin{table}[tbp]
+\centering\small
+\caption{Success and median peak RSS at $k=30$, over 25 scenarios per
+setting. The numbered columns are ECBS weights.}
+\label{tab:success}
+\begin{tabular}{@{}lrrrrr@{\quad}rr@{}}
+\toprule
+& \multicolumn{5}{c}{Success (\%)} & \multicolumn{2}{c}{Peak RSS (MiB)}\\
+\cmidrule(lr){2-6}\cmidrule(l){7-8}
+Map & CBS & $1.01$ & $1.05$ & $1.10$ & $1.20$ & CBS & $1.20$\\
+\midrule
+\BenchmarkRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:runtime} shows how the search approaches the limit. At $w=1.2$,
+least-squares slopes on the plotted log--log medians are 1.92 (empty, 15 levels)
+and 2.11 (random, 12 levels). The slopes are close to quadratic, as is the
+root conflict scan in $k$ for fixed path length. They do not bound the CT's
+worst-case growth. The strict-bound curves end once too few runs solve.
+On the random map at $k=20$, runtime IQRs were 42--885\,ms for CBS and
+22--37\,ms for ECBS at $w=1.2$ (medians in Table~\ref{tab:matched}).
+The median paired difference was
+\BenchmarkPairMs\,ms (CBS minus ECBS; $n=25$, two-sided $p=\BenchmarkPairP$).
+This comparison includes one CBS cutoff and applies to this map and level.
+
+\begin{figure}[tbp]
+\centering
+\begin{minipage}[t]{0.49\linewidth}\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[runtime panel, title={\texttt{empty-32-32}}, ylabel={Median wall time (s)}]
+\EmptyRuntime
+\end{loglogaxis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[runtime panel, title={\texttt{random-32-32-20}}]
+\RandomRuntime
+\end{loglogaxis}
+\end{tikzpicture}
+\end{minipage}
+\caption{Log--log scaling for representative settings. Medians include
+cutoff runs at 60\,s and are omitted when fewer than half solve.}
+\label{fig:runtime}
+\end{figure}
+
+\subsection{Cost quality and correctness checks}
+All 1,032 paired observations satisfy $L\le C_{\mathrm{CBS}}\le C\le w C_{\mathrm{CBS}}$
+(Table~\ref{tab:cost}), and each recorded ECBS solution satisfied $C\le wL$.
+Each weight has the same 258 paired tasks. The mean gap rose from 0.051\% to
+0.223\%, but the maxima were not monotonic: changing $w$ also changes search
+order. These pairs exclude cases where CBS timed out. On tiny grids, the
+unit tests compare CBS to a separate joint-state optimum oracle and compare
+ECBS and all eight EECBS enhancement settings to hand-computed or CBS
+optima. Tests also check vertex and edge conflicts, parked goals, cost and
+makespan accounting, and cutoff behavior. The two-agent crossing has optimal
+SOC~5 and the passing-pocket swap has optimal SOC~11.
+
+\begin{table}[tbp]
+\centering\small
+\caption{CBS and ECBS ($w=1.20$) at $k=20$. Times are medians over all
+25 runs, with cutoffs at 60\,s. Median SOC and makespan use only the jointly
+solved scenarios (Pairs).}
+\label{tab:matched}
+\begin{tabular}{@{}lr@{\quad}rr@{\quad}rr@{\quad}rr@{}}
+\toprule
+& & \multicolumn{2}{c}{Wall time (ms)} & \multicolumn{2}{c}{SOC} & \multicolumn{2}{c}{Makespan}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){7-8}
+Map & Pairs & CBS & ECBS & CBS & ECBS & CBS & ECBS\\
+\midrule
+\MatchedRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[tbp]
+\centering\small
+\caption{Sensitivity to $w$. Gaps are paired with CBS; max $C/L$ includes all
+solved runs at that weight. The example is random map, scenario~14, $k=20$;
+its CBS baseline is SOC~435, makespan~38, and 2,702 CT expansions.}
+\label{tab:cost}
+\begin{tabular}{@{}rrrrr@{\quad}rrr@{}}
+\toprule
+& \multicolumn{3}{c}{Matched benchmark tasks} & All solved & \multicolumn{3}{c}{Example task}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-5}\cmidrule(l){6-8}
+$w$ & Pairs & Mean gap & Max gap & Max $C/L$ & SOC & Makespan & CT exp.\\
+\midrule
+\CostRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Profiling the search}
+On scenario~14 we profiled one solver call per method, with ECBS at $w=1.2$.
+The pairwise conflict scan was CBS's largest exclusive cost: 2.11\,s of
+6.62\,s (32\%), followed by space-time A* at 1.71\,s (26\%). Incremental
+updates still scanned nearly 103,000 path pairs. ECBS expanded only the root;
+its focal low-level module took 26\% of exclusive time, and solution validation
+accounted for 37\% inclusive. These instrumented times describe this instance
+and are excluded from the benchmark timing comparison.
+
+\section{Extension: WDG ablation and paper comparison}
+At $w=1.05$, we ran random-map scenarios 1--25 at $k=30$ with one worker,
+seed~0 and a 60\,s limit (commit \texttt{22138b2}, same solver and runner as
+in the sweep). Both EECBS configurations used conflict prioritization and
+bypass; only WDG changed. ECBS at the same $w$ is a reference. All 75 runs
+solved and satisfied their recorded cost certificates.
+
+\begin{table}[tbp]
+\centering\small
+\caption{WDG ablation at $w=1.05$, 25 matched scenarios per variant. Runtime
+includes heuristic overhead; medians are per scenario.}
+\label{tab:ablation}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Variant & Solved & Time, median [IQR] (ms) & Median CT exp. & Median SOC\\
+\midrule
+\AblationRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+With WDG, 7 cases expanded fewer CT nodes, 15 the same, and 3 more. Runtime
+increased by a median paired \WdgPairMs\,ms (two-sided Wilcoxon
+$p=\WdgPairP$; Table~\ref{tab:ablation}). This local result motivates testing
+selective rather than eager computation.
+
+Li et al.\ compare an optimized EECBS+ implementation to ECBS on the random
+map at 45--150 agents and $w=1.02$--$1.20$~\cite[Fig.~4]{eecbs}. At the same
+60\,s limit, 444 of their 2,000 tasks were solved only by EECBS+ and none
+only by ECBS. Their adaptive WDG evaluates the root and selected CLEANUP
+nodes. At $w=1.20$, WDG accounted for 24.1\% of their runtime with adaptive
+computation versus 65.3\% with eager computation~\cite[Table~3]{eecbs}.
+Our version evaluates conflicting nodes eagerly, caps pair searches, and
+omits symmetry reasoning. Our 30-agent ablation measures the net effect of
+eager WDG on a smaller workload; it does not reproduce their speedup or compare
+directly with their C++ implementation.
+
+\section{Conclusion and limitations}
+CBS supplies exact reference costs where search fits the budget. ECBS can
+complete much larger cases here while retaining an explicit bound, and the
+paired gap is far below the allowed increase on these solvable cases. The WDG
+ablation shows why expansion count alone is not a runtime metric. The full
+sweep compares only CBS and ECBS, early stopping prevents conclusions about
+later unrun levels, and CBS timeouts hide the true optimum for harder tasks.
+A direct test of adaptive WDG on more heavily congested cases and a matched
+C++ reference run are next steps.
+
+\clearpage
+\begin{thebibliography}{9}
+\small
+\bibitem{cbs} G. Sharon, R. Stern, A. Felner, and N. R. Sturtevant.
+\href{https://doi.org/10.1016/j.artint.2014.11.006}{Conflict-based search for optimal multi-agent pathfinding}.
+\emph{Artificial Intelligence}, 219:40--66, 2015.
+\bibitem{ecbs} M. Barer, G. Sharon, R. Stern, and A. Felner.
+\href{https://doi.org/10.1609/socs.v5i1.18315}{Suboptimal variants of the Conflict-Based Search algorithm for the multi-agent pathfinding problem}.
+\emph{SoCS}, pp.~19--27, 2014.
+\bibitem{eecbs} J. Li, W. Ruml, and S. Koenig.
+\href{https://arxiv.org/abs/2010.01367}{EECBS: A bounded-suboptimal search for multi-agent path finding}.
+\emph{AAAI}, pp.~12353--12362, 2021.
+\bibitem{yu} J. Yu and S. M. LaValle.
+\href{https://lavalle.pl/papers/YuLav13.pdf}{Structure and intractability of optimal multi-robot path planning on graphs}.
+\emph{AAAI}, pp.~1443--1449, 2013.
+\bibitem{geft} T. Geft.
+\href{https://arxiv.org/abs/2305.16303}{Fine-grained complexity analysis of multi-agent path finding on 2D grids}.
+\emph{SoCS}, 2023.
+\bibitem{wdg} J. Li, A. Felner, E. Boyarski, H. Ma, and S. Koenig.
+\href{https://www.ijcai.org/proceedings/2019/63}{Improved heuristics for multi-agent path finding with conflict-based search}.
+\emph{IJCAI}, pp.~442--449, 2019.
+\bibitem{movingai} R. Stern et al.
+\href{https://arxiv.org/abs/1906.08291}{Multi-agent pathfinding: Definitions, variants, and benchmarks}.
+\emph{SoCS}, 2019. \href{https://movingai.com/benchmarks/mapf/}{MovingAI dataset}.
+\end{thebibliography}
+
+\appendix
+\section{Reproduction, contributions, and AI use}
+\textbf{Reproduction and attribution.} The repository README links runnable
+commands and tests; \texttt{report/README.md} records the commands for this
+draft's figures, profiling and ablation. The Python solver code implements
+the methods described in the cited papers. MovingAI supplies the maps and
+scenarios. The C++ reference implementation is linked in the repository for
+an optional cross-check but was not used for these results.
+
+\textbf{Team split (draft).} Code ownership follows the repository README.
+Report and video assignments are proposed. Replace handles with submission
+names, finalize assignments, and confirm the percentages with all members
+before submission; they must sum to 100\%.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}Xl@{}}
+\toprule
+Member & Code ownership & Proposed report / video part & Contribution\\
+\midrule
+\texttt{JayNguyen168} & Grid, validator, space-time A*, CBS & Formulation, CBS proof / CBS walkthrough & Pending\\
+\texttt{Pasonnn} & ECBS, EECBS, MDD, WDG & Bounds and ablation / focal and explicit estimation & Pending\\
+\texttt{HuyHoang363} & CLI and benchmark analysis & Experiment protocol and results / benchmarks and demo & Pending\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{AI-use declaration (draft).} An AI coding assistant in OpenCode helped
+inspect the code and coursework, summarize measured results, draft the
+LaTeX text and figures, and run build and consistency checks. The team must
+verify the analysis and add any other AI tools or uses before submission.
+
+\textbf{Separate deliverables.} Provide the source and README, and a
+15--20 minute video with at least five minutes per named presenter. Short
+solver clips are inserts, not the assessed video. Submit the video file or a
+no-login link and verify grader access to the code.
+\end{document}
