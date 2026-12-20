@@ -1,7 +1,7 @@
 # Solver Conventions and Usage
 
-This page records the conventions the implemented solvers follow (the "Implementation
-gate" items in [mapf-theory.md](mapf-theory.md)) and how to run them.
+This page explains the implemented solvers, their conventions, and how to run them.
+See [MAPF theory](mapf-theory.md) for the search ideas.
 
 ## Conventions
 
@@ -66,13 +66,8 @@ options`
 
 ## Tests
 
-```bash
-uv run pytest
-```
-
-Small hand-drawn maps live in `tests/data/`. `tests/test_cbs.py` checks CBS against a
-brute-force joint-space A* on random instances (`k <= 4`) and requires the SOC to
-match exactly.
+See [Verification](verification.md) for the full command, coverage, and limits of
+what each check establishes. See [Demo](demo.md) to animate CLI output.
 
 ## Benchmarks
 

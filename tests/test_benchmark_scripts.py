@@ -76,4 +76,15 @@ def test_analysis_outputs(bench, tmp_path: Path) -> None:
     for name in ("success", "runtime", "quality", "gap_vs_cbs", "wilcoxon"):
         assert (tables / f"{name}.csv").exists()
         assert (tables / f"{name}.tex").read_text().startswith(r"\begin{table}")
+    rates = {
+        (row["solver"], row["k"]): float(row["success_rate"])
+        for row in read_rows(tables / "success.csv")
+    }
+    assert rates == {
+        (solver, k): rate
+        for solver in ("cbs", "ecbs w=1.1")
+        for k, rate in (("1", 1.0), ("2", 0.0))
+    }
+    (gap,) = read_rows(tables / "gap_vs_cbs.csv")
+    assert int(gap["pairs"]) == 2 and float(gap["max_gap"]) == 0.0
     assert (tmp_path / "analysis" / "figures" / "success_corridor.pdf").exists()

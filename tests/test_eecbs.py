@@ -31,6 +31,7 @@ def solve_eecbs(instance: Instance, w: float, options: EECBSOptions):
     check = validate_solution(instance, result.paths)
     assert check.valid, check.error
     assert check.sum_of_costs == stats.soc
+    assert check.makespan == stats.makespan
     assert 0 <= stats.lb <= stats.soc <= w * stats.lb + EPS
     return result
 
@@ -65,10 +66,10 @@ def test_w1_matches_cbs_on_random_instances(options: EECBSOptions) -> None:
 @pytest.mark.parametrize("options", ALL_OPTIONS, ids=option_id)
 @pytest.mark.parametrize("w", [1.01, 1.05, 1.1, 1.2])
 def test_bound_on_random_instances(w: float, options: EECBSOptions) -> None:
+    assert len(CASES) >= 50
     for label, instance, optimum in CASES:
         stats = solve_eecbs(instance, w, options).stats
-        assert stats.soc <= w * optimum + EPS, label
-        assert stats.lb <= optimum, label
+        assert stats.lb <= optimum <= stats.soc <= w * optimum + EPS, label
 
 
 def test_bypass_is_used() -> None:

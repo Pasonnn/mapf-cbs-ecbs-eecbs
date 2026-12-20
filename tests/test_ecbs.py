@@ -90,19 +90,20 @@ def test_w1_matches_cbs_on_random_instances() -> None:
 def test_bound_on_hand_instances(name: str, w: float) -> None:
     map_name, pairs, optimal = HAND_INSTANCES[name]
     stats = solve_ecbs(make_instance(map_name, pairs), w).stats
-    assert stats.soc <= w * optimal + EPS
-    assert stats.lb <= optimal
+    assert stats.lb <= optimal <= stats.soc <= w * optimal + EPS
 
 
 @pytest.mark.parametrize("w", W_VALUES)
 def test_bound_on_random_instances(w: float) -> None:
+    compared = 0
     for label, instance in random_instances():
         optimal = cbs_optimum(instance)
         if optimal is None:
             continue
         stats = solve_ecbs(instance, w).stats
-        assert stats.soc <= w * optimal + EPS, label
-        assert stats.lb <= optimal, label
+        assert stats.lb <= optimal <= stats.soc <= w * optimal + EPS, label
+        compared += 1
+    assert compared > 100
 
 
 def test_large_w_trades_cost_for_fewer_expansions() -> None:

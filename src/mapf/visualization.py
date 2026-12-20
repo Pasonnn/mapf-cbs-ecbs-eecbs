@@ -1,9 +1,9 @@
-"""Small Matplotlib demo for visualizing planned MAPF paths.
+"""View or save the planned paths exported by mapf.cli --paths."""
 
-The visualization is intentionally independent of any solver implementation.
-"""
-
+import argparse
+import json
 from collections.abc import Sequence
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
@@ -35,11 +35,18 @@ def animate_paths(
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     agents = [
         axes.plot(
-            [], [], marker="o", linestyle="", color=colors[index % len(colors)]
+            [], [], marker="o", linestyle="", markersize=11,
+            color=colors[index % len(colors)],
         )[0]
         for index in range(len(paths))
-    ]
-
+    ]  # fmt: skip
+    for index, path in enumerate(paths):
+        row, column = path[-1]
+        axes.plot(
+            column, rows - row - 1, marker="s", markerfacecolor="none",
+            markeredgewidth=2, markersize=16, color=colors[index % len(colors)],
+        )  # fmt: skip
+    axes.set_xlabel("Circles: agents  |  Squares: goals  |  Black: walls")
     frames = max(len(path) for path in paths)
 
     def update(frame: int) -> list:
@@ -75,14 +82,27 @@ def _draw_grid(axes: Axes, rows: int, columns: int, obstacles: set[Position]) ->
     axes.set_aspect("equal")
 
 
-def main() -> None:
-    obstacles = {(1, 1), (1, 2), (2, 2)}
-    paths = [
-        [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (3, 2)],
-        [(3, 4), (2, 4), (1, 4), (0, 4), (0, 3), (0, 2)],
-    ]
-    figure, _ = animate_paths(obstacles, paths)
-    plt.show()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paths", type=Path, help="JSON exported by mapf.cli --paths")
+    parser.add_argument("--save", type=Path, metavar="FILE.gif", help="save as GIF")
+    args = parser.parse_args(argv)
+    if args.save and args.save.suffix.lower() != ".gif":
+        parser.error("--save requires a .gif filename")
+
+    try:
+        data = json.loads(args.paths.read_text())
+        obstacles = {tuple(cell) for cell in data["obstacles"]}
+        figure, animation = animate_paths(obstacles, data["paths"])
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.error(f"cannot read paths: {error}")
+    try:
+        if args.save:
+            animation.save(args.save, writer="pillow")
+        else:
+            plt.show()
+    finally:
+        plt.close(figure)
 
 
 if __name__ == "__main__":

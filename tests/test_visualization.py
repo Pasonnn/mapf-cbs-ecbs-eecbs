@@ -1,9 +1,12 @@
 import matplotlib
 import pytest
+from helpers import data_path
+from PIL import Image
 
 matplotlib.use("Agg")
 
-from mapf.visualization import animate_paths
+from mapf.cli import main as solve
+from mapf.visualization import animate_paths, main
 
 
 def test_animation_handles_paths_with_different_lengths() -> None:
@@ -25,3 +28,18 @@ def test_animation_requires_at_least_one_path() -> None:
 def test_animation_rejects_empty_agent_paths() -> None:
     with pytest.raises(ValueError, match="paths must not be empty"):
         animate_paths(set(), [[]])
+
+
+def test_solver_path_export_to_animated_gif(tmp_path) -> None:
+    paths = tmp_path / "paths.json"
+    movie = tmp_path / "paths.gif"
+    assert solve([
+        "--map", str(data_path("corridor_niche_5x2.map")),
+        "--scen", str(data_path("corridor_niche_5x2.scen")),
+        "--algo", "cbs", "--agents", "2", "--paths", str(paths),
+        "--out", str(tmp_path / "result.csv"),
+    ]) == 0  # fmt: skip
+    main([str(paths), "--save", str(movie)])
+    with Image.open(movie) as image:
+        assert image.format == "GIF"
+        assert image.n_frames == 8  # timestep 0 through the optimal makespan of 7
