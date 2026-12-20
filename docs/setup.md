@@ -17,31 +17,17 @@ Open a new terminal if the `uv` command is not available immediately after insta
 From the repository root, install development and visualization dependencies:
 
 ```bash
-uv sync --extra all
+uv sync --locked --extra all
 ```
 
-This creates or updates `.venv/` automatically. Do not commit `.venv/`; it is excluded by `.gitignore`. `uv run` selects the project environment automatically, so activating it manually is optional.
+This creates or updates `.venv/` automatically. Do not commit `.venv/`;
+it is excluded by `.gitignore`. `uv run` selects the project environment.
 
-## Run checks
+See [Verification](verification.md) for the complete test command, including the
+benchmark-analysis tests.
 
-```bash
-uv run pytest
-uv run ruff check .
-```
+## Run the demo
 
-## Run the Matplotlib demo
-
-On Linux, install Tk once to enable the interactive animation window:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y python3-tk
-```
-
-Then, from the repository root:
-
-```bash
-uv run python -m mapf.visualization
-```
-
-If the demo reports `FigureCanvasAgg is non-interactive`, either Tk is missing or the current session has no graphical desktop available.
+From the repository root, run `scripts/demo.sh`. It saves GIFs without a graphical
+desktop. For an interactive window, custom paths, or the walkthrough transcript,
+see [Demo](demo.md).

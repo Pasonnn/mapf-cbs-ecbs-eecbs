@@ -1,6 +1,6 @@
 # MAPF Theory Foundation
 
-This document records the theory to agree on before implementation. The project follows Topic 9 from the CO5115 project-topic specification.
+This guide introduces the search ideas used in CO5115 Topic 9. The [solver guide](solver.md) records the implementation conventions, and [Verification](verification.md) explains how the solvers are checked.
 
 ## Formal problem
 
@@ -11,14 +11,12 @@ A MAPF instance is a graph `G = (V, E)` and agents `a_i`, each with a start `s_i
 - **Vertex conflict:** two agents occupy the same vertex at the same timestep.
 - **Edge-swap conflict:** two agents traverse the same undirected edge in opposite directions during one timestep.
 
-The implementation must define whether agents remain at their goals after arrival. The planned convention is persistent goal occupancy, so another agent cannot enter an occupied goal vertex.
+Agents stay at their goals after their last arrival. Another agent cannot enter an occupied goal vertex.
 
 ## Objectives
 
-- **Sum-of-costs (SOC):** sum of individual path costs, normally the number of timesteps until each agent first reaches its goal.
-- **Makespan:** the largest individual arrival time.
-
-CBS will use one selected primary objective consistently. The other objective will be reported separately where supported.
+- **Sum of costs (SOC):** sum of the agents' last-arrival times. This is the objective minimized by CBS. Waiting before the last arrival costs one timestep; waiting afterward is free.
+- **Makespan:** the largest last-arrival time. The solvers report it but do not optimize it.
 
 ## CBS theory
 
@@ -31,21 +29,12 @@ The high-level constraint tree is complete because every conflict branch forbids
 
 ## ECBS and EECBS
 
-ECBS/EECBS replace strict best-first selection with focal search. The focal list contains nodes whose lower-bound cost is within `w` times the minimum open lower bound. A secondary rule selects among those nodes. The intended guarantee is solution cost at most `w` times the optimal cost, subject to the documented lower-bound and search assumptions.
+ECBS keeps a lower bound `LB` on the optimal SOC. At the high level, its focal queue admits candidates whose current path cost is at most `w * LB` and prefers fewer conflicts. If ECBS returns a collision-free candidate from this queue, its cost is at most `w * optimal`.
 
-The project will choose ECBS or EECBS only after comparing the course scope, references, and implementation complexity. It will not claim a bound before adding a focused verification test.
+EECBS uses estimates to guide the order of exploration, while the lower bound still controls which solutions can be returned. The main benchmark compares CBS with ECBS; EECBS is an extension.
 
 ## Evaluation requirements
 
 Use MovingAI MAPF benchmarks with at least three maps, increasing agent counts, 25 scenarios per agent-count level, and a 60-second timeout per scenario. Report success rate, runtime, SOC, makespan, suboptimality, and search statistics such as constraint-tree size.
 
-## Implementation gate
-
-Before code changes, agree on:
-
-1. Graph and instance representation.
-2. Persistent or non-persistent goal occupancy.
-3. Primary objective: SOC or makespan.
-4. Conflict detection and constraint semantics.
-5. ECBS versus EECBS.
-6. Reproducible benchmark and timeout protocol.
+See [Reproduction](reproduce.md) for the exact maps, scenarios, weights and timeout protocol.
