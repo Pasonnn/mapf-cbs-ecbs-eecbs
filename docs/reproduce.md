@@ -40,12 +40,12 @@ uv run --locked python scripts/run_benchmark.py --config scripts/configs/full.js
 and ECBS with `w` in {1.01, 1.05, 1.1, 1.2}, a 60 s timeout per run, and the agent
 counts per map. Each (map, solver) stops at the first agent count where no
 scenario is solved. Later levels are **not run**, not zero-success results.
-Allow several hours for the full sweep. `env.txt` next to the CSV records the
-machine, Python version, commit, timeout and number of parallel jobs. Runs execute
-in separate processes so the runner can record their peak memory. Processes that
-overrun the timeout grace period are killed and recorded as unsolved. See the
-[verified full run](verification.md#full-movingai-benchmark) for audited counts
-and the local artifact directory.
+Allow several hours for the full sweep. The runner records the environment and
+settings once in `<output>.env.txt` (for example, `benchmark.csv.env.txt`). Runs
+execute in separate processes so the runner can record their peak memory.
+Processes that overrun the timeout grace period are killed and recorded as
+unsolved. See the [verified full run](verification.md#full-movingai-benchmark)
+for the historical results and artifact directory.
 
 ## 4. Tables and figures
 
@@ -82,8 +82,11 @@ comparison and is not part of this project.
 
 ## Compare runs fairly
 
-Runtimes depend on the machine and on `--jobs`. Keep each run's `env.txt` with
-its CSV, and resume only with the same commit, configuration, and settings.
+Runtimes depend on the machine and on `--jobs`. Keep each CSV with its
+`<output>.env.txt` receipt and leave the map and scenario files unchanged.
+Resume with the same commit, configuration, input directory, Python and worker
+settings. A mismatch is rejected without changing either file. Historical CSVs
+with only `env.txt` still work for analysis; use a new `--out` to run again.
 For background, see Sharon et al. (2015) on [CBS](https://doi.org/10.1016/j.artint.2014.11.006),
 Barer et al. (2014) on ECBS, Li et al. (2021) on [EECBS](https://arxiv.org/abs/2010.01367), and the
 [MAPF benchmark paper](https://arxiv.org/abs/1906.08291).

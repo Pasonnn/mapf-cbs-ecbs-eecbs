@@ -26,16 +26,18 @@ Behavior:
   and recorded as unsolved.
 - Peak memory is the child's ``ru_maxrss`` from ``os.wait4`` (kB on Linux), so it is
   recorded even for killed runs.
-- Resumable: runs whose (map, scen, k, algo, w, seed, options) already appear in
-  the output CSV are skipped.
+- Resumable with matching settings and environment: runs already in the CSV
+  are skipped.
 - Early stop per (map, algo, w, options): agent counts are processed in increasing
   order and once the success rate at some k is 0, larger k are skipped for that group.
-- Machine and software details go to ``env.txt`` next to the output CSV.
+- Run settings and environment are recorded once in ``<output>.env.txt``.
 """
 
 import argparse
 import csv
+import hashlib
 import json
+import math
 import os
 import platform
 import subprocess
@@ -142,12 +144,17 @@ def row_key(row: dict) -> tuple:
             int(row["seed"]), row.get("options") or "")  # fmt: skip
 
 
-def load_existing(out_csv: Path) -> dict[tuple, bool]:
-    """Already finished runs: key -> solved."""
+def load_existing(out_csv: Path, timeout_s: float, commit: str) -> dict[tuple, bool]:
+    """Already finished runs: key -> solved, if their receipt agrees."""
     if not out_csv.exists() or out_csv.stat().st_size == 0:
         return {}
+    solved = {}
     with out_csv.open(newline="") as file:
-        return {row_key(row): row["solved"] == "1" for row in csv.DictReader(file)}
+        for row in csv.DictReader(file):
+            if float(row["timeout_s"]) != timeout_s or row["commit"] != commit:
+                raise ValueError("existing CSV has a different timeout or commit")
+            solved[row_key(row)] = row["solved"] == "1"
+    return solved
 
 
 
@@ -220,7 +227,10 @@ def append_rows(out_csv: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def write_env(path: Path, config_path: Path, jobs: int, timeout_s: float) -> None:
+def run_environment(
+    config_sha256: str, data_dir: Path, jobs: int, timeout_s: float
+) -> dict[str, str]:
+    """Settings and environment that must match when resuming."""
     cpu = "unknown"
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
@@ -237,20 +247,19 @@ def write_env(path: Path, config_path: Path, jobs: int, timeout_s: float) -> Non
                 break
     except OSError:
         pass
-    lines = [
-        f"date_utc: {datetime.now(UTC).isoformat(timespec='seconds')}",
-        f"git_commit: {current_commit()}",
-        f"python: {platform.python_implementation()} {platform.python_version()}",
-        f"python_compiler: {platform.python_compiler()}",
-        f"platform: {platform.platform()}",
-        f"cpu: {cpu}",
-        f"logical_cpus: {os.cpu_count()}",
-        f"ram: {ram}",
-        f"config: {config_path}",
-        f"parallel_jobs: {jobs}",
-        f"timeout_s: {timeout_s}",
-    ]
-    path.write_text("\n".join(lines) + "\n")
+    return {
+        "git_commit": current_commit(),
+        "python": f"{platform.python_implementation()} {platform.python_version()}",
+        "python_compiler": platform.python_compiler(),
+        "platform": platform.platform(),
+        "cpu": cpu,
+        "logical_cpus": str(os.cpu_count()),
+        "ram": ram,
+        "config_sha256": config_sha256,
+        "data_dir": str(data_dir),
+        "parallel_jobs": str(jobs),
+        "timeout_s": str(timeout_s),
+    }
 
 
 def build_groups(config: dict, data_dir: Path) -> dict[tuple, list[list[Run]]]:
@@ -290,15 +299,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, help="default: config data_dir")
     args = parser.parse_args(argv)
 
-    config = json.loads(args.config.read_text())
-    data_dir = args.data_dir or (REPO / config.get("data_dir", "data"))
+    config_bytes = args.config.read_bytes()
+    config = json.loads(config_bytes)
+    data_dir = (args.data_dir or (REPO / config.get("data_dir", "data"))).resolve()
     timeout_s = float(config.get("timeout_s", 60))
-    jobs = args.jobs or int(config.get("jobs", 1))
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    write_env(args.out.parent / "env.txt", args.config, jobs, timeout_s)
+    jobs = args.jobs if args.jobs is not None else int(config.get("jobs", 1))
+    if not math.isfinite(timeout_s) or timeout_s <= 0 or jobs < 1:
+        parser.error("timeout_s must be positive and finite, and jobs must be >= 1")
+
+    # ponytail: Record the input directory, not its contents. Add file checksums
+    # if resuming with mutable datasets becomes a supported workflow.
+    env = run_environment(
+        hashlib.sha256(config_bytes).hexdigest(), data_dir, jobs, timeout_s
+    )
+    receipt = args.out.with_name(args.out.name + ".env.txt")
+    try:
+        if receipt.exists():
+            recorded = dict(
+                line.split(": ", 1) for line in receipt.read_text().splitlines()
+            )
+            changed = [key for key, value in env.items() if recorded.get(key) != value]
+            if changed:
+                raise ValueError(f"changed {', '.join(changed)}")
+        elif args.out.exists() and args.out.stat().st_size:
+            raise ValueError(f"missing {receipt.name}")
+        solved = load_existing(args.out, timeout_s, env["git_commit"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(f"cannot resume: {error}; use a new --out")
 
     groups = build_groups(config, data_dir)
-    solved = load_existing(args.out)
+    if not receipt.exists():
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        started = datetime.now(UTC).isoformat(timespec="seconds")
+        details = "".join(f"{name}: {value}\n" for name, value in env.items())
+        with receipt.open("x") as file:
+            file.write(f"date_utc: {started}\nconfig: {args.config}\n{details}")
     active = set(groups)
     lock = threading.Lock()
 
