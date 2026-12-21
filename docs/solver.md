@@ -55,14 +55,16 @@ options`
 
 - Unsolved runs (timeout or unsolvable) have `solved=0` and empty `soc`, `lb`,
   `subopt`, `makespan`.
-- `w` is recorded as `1.0` for CBS, which ignores `--w`; `--w` must be `>= 1`.
+- `w` is recorded as `1.0` for CBS, which ignores `--w`; `--w` must be finite
+  and `>= 1`. `--timeout` must be positive and finite (seconds).
 - For ECBS, `lb` is the high-level lower bound at termination, so `subopt = soc / lb`
   is a proven upper bound on the true suboptimality.
 - `commit` is the short hash, suffixed `-dirty` when tracked files are modified.
 - Argument or input errors exit with code 2 and write no row.
 
-`--paths` writes JSON with `obstacles` and `paths` as `(row, column)` lists, matching
-`mapf.visualization.animate_paths`.
+On success `--paths` writes JSON with `shape: [height, width]`, plus `obstacles`
+and `paths` as `(row, column)` lists. The replayer still accepts exports without
+`shape`, inferring the grid dimensions from the coordinates.
 
 ## Tests
 

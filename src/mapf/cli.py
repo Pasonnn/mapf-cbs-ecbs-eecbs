@@ -14,6 +14,7 @@ Argument or input errors print to stderr, write no row, and exit with code 2.
 import argparse
 import csv
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -103,6 +104,7 @@ def write_paths(path_file: Path, instance: Instance, result: SolverResult) -> No
         if not grid.is_passable(cell)
     ]
     data = {
+        "shape": [grid.height, grid.width],
         "obstacles": obstacles,
         "paths": [[grid.position(cell) for cell in path] for path in result.paths],
     }
@@ -141,8 +143,11 @@ def main(argv: list[str] | None = None) -> int:
             "--prioritize-conflicts/--bypass/--wdg need --algo eecbs", file=sys.stderr
         )
         return 2
-    if args.w < 1.0:
-        print("--w must be >= 1", file=sys.stderr)
+    if not math.isfinite(args.w) or args.w < 1.0:
+        print("--w must be >= 1 and finite", file=sys.stderr)
+        return 2
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        print("--timeout must be positive and finite", file=sys.stderr)
         return 2
     # CBS is optimal and ignores --w; record 1 to avoid misleading rows.
     w = 1.0 if args.algo == "cbs" else args.w
