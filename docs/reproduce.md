@@ -47,6 +47,40 @@ overrun the timeout grace period are killed and recorded as unsolved. See the
 [verified full run](verification.md#full-movingai-benchmark) for audited counts
 and the local artifact directory.
 
+```bash
+# EECBS ablation (resumable as well):
+uv run --locked python scripts/run_benchmark.py --config scripts/configs/ablation.json \
+    --out results/ablation/ablation.csv --jobs 4
+```
+
+`scripts/configs/ablation.json` isolates the EECBS design choices at `w = 1.05`
+on `random-32-32-20` and `den312d` (10–120 agents): ECBS, plain EECBS, EECBS with
+one enhancement each (conflict prioritization `pc`, `bypass`, `wdg`), and all
+three together. With `w = 1.05` ECBS already fails on part of both maps, so the
+variants can differ in success rate and not only in runtime. On an Intel i5-10300H
+(4 cores, 16 GB) with `--jobs 4` it took about 3.3 h (3,264 runs).
+
+**Tuning and reporting instances are separate.** The EECBS implementation
+constants (`WDG_PAIR_MAX_EXPANSIONS`, `WDG_PAIR_TIMEOUT_S`, `MAX_MEAN_D` in
+`src/mapf/eecbs.py`, `EXACT_COMPONENT_LIMIT` in `src/mapf/wdg.py`) were chosen
+during development on `random-32-32-20` scenario 1 only. The ablation therefore
+uses scenarios 2–25 (24 per level). CBS and ECBS have no tuned parameters apart
+from `w`, which the full sweep reports for every value, so it uses all 25
+scenarios.
+
+```bash
+# Profiling (single process, a few minutes; -O skips the validator asserts):
+uv run --locked python -O scripts/profile_solver.py \
+    --config scripts/configs/profile.json --out results/profile
+```
+
+`scripts/configs/profile.json` profiles CBS, ECBS, EECBS and EECBS with WDG on
+`random-32-32-20` instances that take a few seconds. Each case writes a cProfile
+dump and a text report; `components_own.csv` and `components_inclusive.csv` give
+the share of the run spent in each `src/mapf` file, excluding and including the
+functions it calls. Profiling roughly doubles runtimes; use the shares, not the
+absolute times.
+
 ## 4. Tables and figures
 
 ```bash
@@ -54,7 +88,8 @@ MPLBACKEND=Agg uv run --locked --with pandas --with scipy --extra visual \
     python scripts/analyze.py results/full/benchmark.csv --out results/full
 ```
 
-For the smoke run, substitute `results/smoke/smoke.csv` and `results/smoke`.
+For the smoke run, substitute `results/smoke/smoke.csv` and `results/smoke`; for
+the ablation, `results/ablation/ablation.csv` and `results/ablation`.
 Analysis uses the timeout for unsolved runs in runtime comparisons, and omits the
 median when fewer than half of the runs solve. Paths below are relative to the
 selected output directory.
@@ -65,7 +100,10 @@ selected output directory.
 | `tables/runtime.{csv,tex}`, `figures/runtime_<map>.pdf`, `figures/runtime_loglog_<map>.pdf` | Median runtime and IQR (unsolved = timeout) |
 | `tables/quality.{csv,tex}` | SOC and `soc / lb` per solver and agent count |
 | `tables/gap_vs_cbs.{csv,tex}` | ECBS SOC relative to optimal CBS on instances both solve |
-| `tables/wilcoxon.{csv,tex}` | Wilcoxon signed-rank tests on paired runtimes |
+| `tables/wilcoxon.{csv,tex}` | Wilcoxon signed-rank tests on paired runtimes, including each EECBS variant against plain EECBS |
+| `tables/search.{csv,tex}`, `figures/ct_generated_<map>.pdf`, `figures/ll_expanded_<map>.pdf`, `figures/peak_mem_<map>.pdf` | Constraint-tree size and low-level expansions (language-independent effort, solved runs) and peak memory |
+| `tables/growth.{csv,tex}` | Fits of median runtime vs. agent count: log-log slope and growth factor per 10 agents, with R² |
+| `tables/summary.{csv,tex}` | Per solver: solved instances, and medians over the instances every solver on the map solved |
 
 ## 5. Cross-check with the reference implementation
 
