@@ -20,6 +20,38 @@ scripts/demo.sh
 
 The offline example compares all three solvers and shows a timeout when the passing pocket is removed. Use `scripts/demo.sh --help` to choose a map, agent scenario, solver, or video output. Runs write replays and metrics under `results/demo.*/`.
 
+## Reproduce all results
+
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). From the repository root:
+
+```bash
+# Environment and tests
+uv sync --locked --extra all
+MPLBACKEND=Agg uv run --locked --extra all --with pandas --with scipy \
+    python -m pytest -q -rs -W error
+
+# MovingAI maps and scenarios (~1-2 min)
+scripts/download_benchmark.sh
+
+# Experiments (resumable: repeat a command after an interruption)
+uv run --locked python scripts/run_benchmark.py --config scripts/configs/full.json \
+    --out results/full/benchmark.csv --jobs 4          # ~4.3 h on 4 cores
+uv run --locked python scripts/run_benchmark.py --config scripts/configs/ablation.json \
+    --out results/ablation/ablation.csv --jobs 4       # ~3.3 h on 4 cores
+uv run --locked python -O scripts/profile_solver.py \
+    --config scripts/configs/profile.json --out results/profile
+
+# Tables and figures of the report
+MPLBACKEND=Agg uv run --locked --with pandas --with scipy --extra visual \
+    python scripts/analyze.py results/full/benchmark.csv --out results/full
+MPLBACKEND=Agg uv run --locked --with pandas --with scipy --extra visual \
+    python scripts/analyze.py results/ablation/ablation.csv --out results/ablation
+```
+
+The experiment settings are in `scripts/configs/`. Outputs, run times and the optional
+cross-check with the reference EECBS implementation are described in
+[docs/reproduce.md](docs/reproduce.md).
+
 ## Documentation
 
 - [Setup and development](docs/setup.md) · [Test coverage and verification](docs/verification.md)
