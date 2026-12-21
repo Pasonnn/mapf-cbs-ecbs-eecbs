@@ -81,6 +81,11 @@ the share of the run spent in each `src/mapf` file, excluding and including the
 functions it calls. Profiling roughly doubles runtimes; use the shares, not the
 absolute times.
 
+Worker errors, such as an unreadable scenario, stop the sweep with a nonzero
+exit instead of counting as unsolved. Completed rows are retained. Fix the
+error and repeat the same command to run the remaining cases. If an older
+runner already wrote rows for worker errors, start with a new output path.
+
 ## 4. Tables and figures
 
 ```bash

@@ -23,7 +23,8 @@ Behavior:
 
 - Each run is ``python -m mapf.cli`` in its own process. The solver stops itself at
   ``timeout_s``; if the process is still alive ``KILL_GRACE_S`` later it is killed
-  and recorded as unsolved.
+  and recorded as unsolved. Other worker failures stop the sweep without a row
+  for the failed run.
 - Peak memory is the child's ``ru_maxrss`` from ``os.wait4`` (kB on Linux), so it is
   recorded even for killed runs.
 - Resumable with matching settings and environment: runs already in the CSV
@@ -40,6 +41,7 @@ import json
 import math
 import os
 import platform
+import signal
 import subprocess
 import sys
 import tempfile
@@ -57,8 +59,15 @@ from mapf.cli import CSV_COLUMNS, current_commit  # noqa: E402
 
 KILL_GRACE_S = 10.0
 
-def windows_peak_memory_kb(process: subprocess.Popen, timeout_s: float) -> int:
-    """Monitor a Windows child process and return its peak working set in kB."""
+
+class WorkerError(RuntimeError):
+    """The solver process did not complete a valid benchmark run."""
+
+
+def windows_peak_memory_kb(
+    process: subprocess.Popen, timeout_s: float
+) -> tuple[int, bool]:
+    """Return the child's peak working set in kB and whether the watchdog fired."""
     import ctypes
     from ctypes import wintypes
 
@@ -104,13 +113,11 @@ def windows_peak_memory_kb(process: subprocess.Popen, timeout_s: float) -> int:
 
         if time.monotonic() >= deadline:
             process.kill()
-            break
+            return peak_kb, process.wait() == 1  # Windows Popen.kill exit code
 
         time.sleep(0.02)
 
-    process.wait()
-    return peak_kb
-
+    return peak_kb, False
 
 
 @dataclass(frozen=True)
@@ -157,7 +164,6 @@ def load_existing(out_csv: Path, timeout_s: float, commit: str) -> dict[tuple, b
     return solved
 
 
-
 def execute(run: Run, timeout_s: float) -> dict:
     """Run one instance in a child process and return its CSV row."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -180,11 +186,17 @@ def execute(run: Run, timeout_s: float) -> dict:
             )
 
             if sys.platform == "win32":
-                usage_kb = windows_peak_memory_kb(process, timeout_s)
-            else:
-                killer = threading.Timer(
-                    timeout_s + KILL_GRACE_S, process.kill
+                usage_kb, killed_by_watchdog = windows_peak_memory_kb(
+                    process, timeout_s
                 )
+            else:
+                watchdog_fired = threading.Event()
+
+                def kill() -> None:
+                    watchdog_fired.set()
+                    process.kill()
+
+                killer = threading.Timer(timeout_s + KILL_GRACE_S, kill)
                 killer.start()
                 try:
                     _, status, usage = os.wait4(process.pid, 0)
@@ -192,19 +204,19 @@ def execute(run: Run, timeout_s: float) -> dict:
                     usage_kb = usage.ru_maxrss
                 finally:
                     killer.cancel()
+                killed_by_watchdog = (
+                    process.returncode == -signal.SIGKILL and watchdog_fired.is_set()
+                )
 
         elapsed = time.perf_counter() - started
 
         if process.returncode == 0 and row_csv.exists():
             with row_csv.open(newline="") as file:
-                row = next(csv.DictReader(file))
-        else:
-            reason = "killed" if process.returncode < 0 else "crashed"
-            print(
-                f"  {reason}: {run.key} (exit {process.returncode})\n"
-                f"  {stderr_path.read_text().strip()[-500:]}",
-                file=sys.stderr,
-            )
+                row = next(csv.DictReader(file), None)
+            if row is None:
+                raise WorkerError(f"{run.key}: solver CSV contains no row")
+        elif killed_by_watchdog:
+            print(f"  killed after timeout: {run.key}", file=sys.stderr)
             row = {column: "" for column in CSV_COLUMNS}
             row.update(
                 map=run.map_path.name, scen=run.scen_path.name, k=run.k,
@@ -212,10 +224,15 @@ def execute(run: Run, timeout_s: float) -> dict:
                 seed=run.seed, timeout_s=timeout_s, commit=current_commit(),
                 options=run.options_label,
             )  # fmt: skip
+        else:
+            stderr_tail = stderr_path.read_text(errors="replace").strip()[-500:]
+            raise WorkerError(
+                f"{run.key}: worker exited {process.returncode} without a usable result"
+                f"\n{stderr_tail}"
+            )
 
         row["peak_mem_kb"] = usage_kb
         return row
-
 
 
 def append_rows(out_csv: Path, rows: list[dict]) -> None:
@@ -360,7 +377,11 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if pending:
                 print(f"level {level}: {len(pending)} runs", flush=True)
-            list(pool.map(run_and_record, pending))  # waits for the whole level
+            try:
+                list(pool.map(run_and_record, pending))  # waits for the whole level
+            except WorkerError as error:
+                print(f"benchmark aborted: {error}", file=sys.stderr)
+                return 1
 
             for group in sorted(active):
                 if level >= len(groups[group]):
