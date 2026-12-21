@@ -64,6 +64,73 @@ def test_early_stop_resume_and_memory(bench) -> None:
     assert len(read_rows(out)) == 8
 
 
+@pytest.mark.parametrize("bad_scenario", [None, "not a MovingAI scenario\n"])
+def test_scenario_error_can_resume(bench, capsys, bad_scenario) -> None:
+    argv, out = bench
+    config_path = Path(argv[1])
+    config = json.loads(config_path.read_text())
+    config["maps"][0]["agents"] = [1]
+    config["solvers"] = [{"algo": "cbs"}]
+    config_path.write_text(json.dumps(config))
+    scenario = Path(argv[-1]) / "scens" / "corridor-random-2.scen"
+    if bad_scenario is None:
+        scenario.unlink()
+    else:
+        scenario.write_text(bad_scenario)
+
+    assert run_benchmark.main([*argv, "--jobs", "1"]) == 1
+    captured = capsys.readouterr()
+    assert "cannot load instance" in captured.err
+    assert "early stop" not in captured.out
+    completed = read_rows(out)
+    assert len(completed) == 1 and completed[0]["solved"] == "1"
+
+    scenario.write_text(SWAP_SCEN)
+    assert run_benchmark.main([*argv, "--jobs", "1"]) == 0
+    rows = read_rows(out)
+    assert rows[:1] == completed
+    assert [row["solved"] for row in rows] == ["1", "1"]
+    assert len({row["scen"] for row in rows}) == 2
+
+
+@pytest.mark.parametrize(
+    ("code", "watchdog"),
+    [
+        ("import time; time.sleep(30)", True),
+        ("raise SystemExit(1)", False),
+        ("pass", False),
+    ],
+)
+def test_worker_exit(bench, capsys, monkeypatch, code, watchdog) -> None:
+    argv, _ = bench
+    data = Path(argv[-1])
+    run = run_benchmark.Run(
+        data / "maps" / "corridor.map",
+        data / "scens" / "corridor-random-1.scen",
+        1,
+        "cbs",
+        1.0,
+        0,
+    )
+    popen = run_benchmark.subprocess.Popen
+    monkeypatch.setattr(run_benchmark, "KILL_GRACE_S", 0.0)
+    monkeypatch.setattr(
+        run_benchmark.subprocess,
+        "Popen",
+        lambda command, **kwargs: popen([command[0], "-c", code], **kwargs),
+    )
+
+    if not watchdog:
+        with pytest.raises(run_benchmark.WorkerError, match="without a usable result"):
+            run_benchmark.execute(run, 1)
+        return
+
+    row = run_benchmark.execute(run, 0.1)
+    assert row["solved"] == 0
+    assert row["soc"] == row["lb"] == ""
+    assert "killed after timeout" in capsys.readouterr().err
+
+
 def test_analysis_outputs(bench, tmp_path: Path) -> None:
     pytest.importorskip("pandas")
     pytest.importorskip("scipy")

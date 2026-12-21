@@ -47,6 +47,11 @@ overrun the timeout grace period are killed and recorded as unsolved. See the
 [verified full run](verification.md#full-movingai-benchmark) for audited counts
 and the local artifact directory.
 
+Worker errors, such as an unreadable scenario, stop the sweep with a nonzero
+exit instead of counting as unsolved. Completed rows are retained. Fix the
+error and repeat the same command to run the remaining cases. If an older
+runner already wrote rows for worker errors, start with a new output path.
+
 ## 4. Tables and figures
 
 ```bash
