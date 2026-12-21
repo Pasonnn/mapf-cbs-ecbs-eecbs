@@ -49,7 +49,7 @@ def read_rows(out: Path) -> list[dict]:
         return list(csv.DictReader(file))
 
 
-def test_early_stop_resume_and_memory(bench) -> None:
+def test_early_stop_resume_and_memory(bench, capsys) -> None:
     argv, out = bench
     assert run_benchmark.main(argv) == 0
     rows = read_rows(out)
@@ -58,10 +58,28 @@ def test_early_stop_resume_and_memory(bench) -> None:
     assert {(row["k"], row["solved"]) for row in rows} == {("1", "1"), ("2", "0")}
     assert {row["algo"] for row in rows} == {"cbs", "ecbs"}
     assert all(int(row["peak_mem_kb"]) > 0 for row in rows)
-    assert (out.parent / "env.txt").read_text().startswith("date_utc:")
+    receipt = out.with_name(out.name + ".env.txt")
+    original = out.read_bytes(), receipt.read_bytes()
+    assert original[1].startswith(b"date_utc:")
 
     assert run_benchmark.main(argv) == 0  # resume: nothing left to run
-    assert len(read_rows(out)) == 8
+    assert (out.read_bytes(), receipt.read_bytes()) == original
+
+    separate = out.with_name("separate.csv")
+    assert run_benchmark.main([*argv, "--out", str(separate), "--jobs", "1"]) == 0
+    separate_receipt = separate.with_name("separate.csv.env.txt")
+    assert b"parallel_jobs: 1\n" in separate_receipt.read_bytes()
+    assert (out.read_bytes(), receipt.read_bytes()) == original
+
+    config_path = Path(argv[1])
+    config = json.loads(config_path.read_text())
+    config["timeout_s"] = 0.6
+    config_path.write_text(json.dumps(config))
+    with pytest.raises(SystemExit) as error:
+        run_benchmark.main(argv)
+    assert error.value.code == 2
+    assert "cannot resume" in capsys.readouterr().err
+    assert (out.read_bytes(), receipt.read_bytes()) == original
 
 
 def test_analysis_outputs(bench, tmp_path: Path) -> None:
