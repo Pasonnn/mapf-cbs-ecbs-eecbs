@@ -17,7 +17,22 @@ Outputs (``<out>/tables/*.csv|.tex``, ``<out>/figures/*.pdf``):
 - ``gap_vs_cbs``: ECBS/EECBS SOC relative to CBS on instances BOTH solved
   (``soc / soc_cbs - 1``; CBS is optimal).
 - ``wilcoxon``: Wilcoxon signed-rank test on paired runtimes (same map, scen, k,
-  seed; unsolved = timeout) for CBS vs each ECBS w and ECBS vs EECBS at equal w.
+  seed; unsolved = timeout) for CBS vs each ECBS w, ECBS vs each EECBS variant at
+  equal w, and plain EECBS vs each EECBS variant with options (the ablation).
+- ``search``: search effort per (map, solver, k): median constraint-tree nodes
+  generated/expanded and low-level nodes expanded (solved runs only; these are
+  language-independent), and median/max peak memory in MB (all runs). Figures
+  ``ct_generated_<map>.pdf``, ``ll_expanded_<map>.pdf`` (log y) and
+  ``peak_mem_<map>.pdf``.
+- ``growth``: least-squares fits of the median runtime against k, per (map,
+  solver), over the k where the median is defined (at least 3 points): slope of
+  log(runtime) vs log(k) (polynomial degree) and of ln(runtime) vs k (exponential
+  rate, reported as the runtime factor per 10 extra agents), each with its R^2.
+- ``summary``: per (map, solver): solved out of every (scen, k) instance that any
+  solver on that map attempted (levels skipped by early stopping count as
+  unsolved), and medians over the instances that EVERY solver on that map solved
+  (a fair comparison set): runtime, CT nodes expanded, low-level nodes expanded,
+  mean subopt.
 
 A solver is labelled ``cbs`` or ``<algo> w=<w>``.
 """
@@ -29,6 +44,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy.stats import wilcoxon  # noqa: E402
 
@@ -184,6 +200,7 @@ def gap_table(frame: pd.DataFrame) -> pd.DataFrame:
 
 def wilcoxon_table(frame: pd.DataFrame) -> pd.DataFrame:
     comparisons = []
+    solvers = set(frame["solver"])
     ecbs_ws = sorted(frame.loc[frame["algo"] == "ecbs", "w"].unique())
     comparisons += [("cbs", f"ecbs w={w:g}") for w in ecbs_ws]
     # Every EECBS variant (any options) against ECBS with the same w.
@@ -193,6 +210,14 @@ def wilcoxon_table(frame: pd.DataFrame) -> pd.DataFrame:
         for solver, w in sorted(zip(eecbs["solver"], eecbs["w"]))
         if w in ecbs_ws
     ]
+    # Ablation: every EECBS variant with options against plain EECBS at equal w.
+    comparisons += [
+        (f"eecbs w={w:g}", solver)
+        for solver, w in sorted(zip(eecbs["solver"], eecbs["w"]))
+        if solver != f"eecbs w={w:g}" and f"eecbs w={w:g}" in solvers
+    ]
+    # Skip comparisons with a solver absent from this CSV (e.g. no CBS in ablation).
+    comparisons = [(a, b) for a, b in comparisons if a in solvers and b in solvers]
 
     rows = []
     for map_name in sorted(frame["map"].unique()):
@@ -211,6 +236,87 @@ def wilcoxon_table(frame: pd.DataFrame) -> pd.DataFrame:
                 )
                 row.update(statistic=test.statistic, p_value=test.pvalue)
             rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def search_table(frame: pd.DataFrame) -> pd.DataFrame:
+    keys = ["map", "solver", "k"]
+    solved = (
+        frame[frame["solved"]]
+        .groupby(keys, as_index=False)
+        .agg(
+            solved=("solved", "size"),
+            median_ct_generated=("ct_generated", "median"),
+            median_ct_expanded=("ct_expanded", "median"),
+            median_ll_expanded=("ll_expanded", "median"),
+        )
+    )
+    memory = frame.assign(peak_mem_mb=frame["peak_mem_kb"] / 1024)
+    memory = memory.groupby(keys, as_index=False).agg(
+        runs=("solved", "size"),
+        median_peak_mem_mb=("peak_mem_mb", "median"),
+        max_peak_mem_mb=("peak_mem_mb", "max"),
+    )
+    table = memory.merge(solved, on=keys, how="left")
+    table["solved"] = table["solved"].fillna(0).astype(int)
+    return table[["map", "solver", "k", "runs", "solved", "median_ct_generated",
+                  "median_ct_expanded", "median_ll_expanded", "median_peak_mem_mb",
+                  "max_peak_mem_mb"]]  # fmt: skip
+
+
+def _fit(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Least-squares slope and R^2 of y = a + b x."""
+    slope, intercept = np.polyfit(x, y, 1)
+    residual = y - (intercept + slope * x)
+    total = ((y - y.mean()) ** 2).sum()
+    return float(slope), float(1 - (residual**2).sum() / total) if total else 1.0
+
+
+GROWTH_COLUMNS = ["map", "solver", "points", "k_min", "k_max", "loglog_slope",
+                  "loglog_r2", "factor_per_10_agents", "exp_r2"]  # fmt: skip
+
+
+def growth_table(runtime: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for (map_name, solver), group in runtime.groupby(["map", "solver"]):
+        group = group.dropna(subset=["median_s"])
+        group = group[group["median_s"] > 0].sort_values("k")
+        if len(group) < 3:
+            continue
+        k = group["k"].to_numpy(dtype=float)
+        log_t = np.log(group["median_s"].to_numpy(dtype=float))
+        loglog_slope, loglog_r2 = _fit(np.log(k), log_t)
+        exp_rate, exp_r2 = _fit(k, log_t)
+        rows.append({"map": map_name, "solver": solver, "points": len(group),
+                     "k_min": int(k.min()), "k_max": int(k.max()),
+                     "loglog_slope": loglog_slope, "loglog_r2": loglog_r2,
+                     "factor_per_10_agents": float(np.exp(10 * exp_rate)),
+                     "exp_r2": exp_r2})  # fmt: skip
+    return pd.DataFrame(rows, columns=GROWTH_COLUMNS)
+
+
+def summary_table(frame: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for map_name in sorted(frame["map"].unique()):
+        on_map = frame[frame["map"] == map_name]
+        attempted = on_map[["scen", "k", "seed"]].drop_duplicates()
+        solvers = list(on_map["solver"].unique())
+        solved_by = on_map[on_map["solved"]].groupby(["scen", "k", "seed"])["solver"]
+        common = solved_by.nunique()
+        common = common[common == len(solvers)].reset_index()[["scen", "k", "seed"]]
+        for solver in solvers:
+            runs = on_map[on_map["solver"] == solver]
+            shared = runs.merge(common, on=["scen", "k", "seed"])
+            subopt = shared["soc"] / shared["lb"].where(shared["lb"] > 0)
+            rows.append({"map": map_name, "solver": solver,
+                         "instances": len(attempted),
+                         "solved": int(runs["solved"].sum()),
+                         "success_rate": runs["solved"].sum() / len(attempted),
+                         "common_solved": len(shared),
+                         "median_runtime_s": shared["runtime_s"].median(),
+                         "median_ct_expanded": shared["ct_expanded"].median(),
+                         "median_ll_expanded": shared["ll_expanded"].median(),
+                         "mean_subopt": subopt.mean()})  # fmt: skip
     return pd.DataFrame(rows)
 
 
@@ -256,17 +362,31 @@ def main(argv: list[str] | None = None) -> int:
     save_table(gap_table(frame), args.out, "gap_vs_cbs", "SOC gap relative to CBS")
     tests = wilcoxon_table(frame)
     save_table(tests, args.out, "wilcoxon", "Wilcoxon signed-rank on runtime")
+    search = search_table(frame)
+    save_table(search, args.out, "search", "Search effort and peak memory")
+    save_table(growth_table(runtime), args.out, "growth",
+               "Fits of median runtime against k")  # fmt: skip
+    summary = summary_table(frame)
+    save_table(summary, args.out, "summary", "Per-solver summary")
 
     plot_by_k(success, "success_rate", styles, args.out, "success", "success rate")
     plot_by_k(runtime, "median_s", styles, args.out, "runtime", "runtime (s)",
               log_y=True)  # fmt: skip
     plot_by_k(runtime, "median_s", styles, args.out, "runtime_loglog", "runtime (s)",
               log_y=True, log_x=True)  # fmt: skip
+    plot_by_k(search, "median_ct_generated", styles, args.out, "ct_generated",
+              "CT nodes generated (median, solved)", log_y=True)  # fmt: skip
+    plot_by_k(search, "median_ll_expanded", styles, args.out, "ll_expanded",
+              "low-level nodes expanded (median, solved)", log_y=True)  # fmt: skip
+    plot_by_k(search, "median_peak_mem_mb", styles, args.out, "peak_mem",
+              "peak memory (MB, median)")  # fmt: skip
 
     with pd.option_context("display.width", 120, "display.max_columns", 20):
         print(success.to_string(index=False))
         print()
         print(tests.to_string(index=False))
+        print()
+        print(summary.to_string(index=False))
     print(f"\ntables in {args.out / 'tables'}, figures in {args.out / 'figures'}")
     return 0
 

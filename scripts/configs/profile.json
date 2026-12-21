@@ -1,0 +1,40 @@
+{
+  "data_dir": "data",
+  "timeout_s": 120,
+  "cases": [
+    {
+      "name": "cbs-random-k20",
+      "map": "random-32-32-20",
+      "scen": "random-32-32-20-random-1.scen",
+      "agents": 20,
+      "algo": "cbs"
+    },
+    {
+      "name": "ecbs-w1.05-random-k50",
+      "map": "random-32-32-20",
+      "scen": "random-32-32-20-random-7.scen",
+      "agents": 50,
+      "algo": "ecbs",
+      "w": 1.05
+    },
+    {
+      "name": "eecbs-w1.05-random-k50",
+      "map": "random-32-32-20",
+      "scen": "random-32-32-20-random-7.scen",
+      "agents": 50,
+      "algo": "eecbs",
+      "w": 1.05
+    },
+    {
+      "name": "eecbs-wdg-w1.05-random-k50",
+      "map": "random-32-32-20",
+      "scen": "random-32-32-20-random-7.scen",
+      "agents": 50,
+      "algo": "eecbs",
+      "w": 1.05,
+      "options": [
+        "wdg"
+      ]
+    }
+  ]
+}
