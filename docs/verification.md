@@ -12,7 +12,7 @@ uv run --locked --extra all ruff check .
 ```
 
 Include both analysis dependencies so the CSV/PDF integration test runs instead
-of being skipped. The recorded run passed all 236 tests with no skips or
+of being skipped. The recorded run passed all 239 tests with no skips or
 warnings. Ruff passed.
 
 ## What the tests establish
@@ -39,34 +39,58 @@ cost comparison, and plot generation.
 
 ### Full MovingAI benchmark
 
-The full sweep completed on 2026-12-20 at
+The report uses the full sweep completed on 2026-12-21 at
 [`896dd51`](https://github.com/Pasonnn/mapf-cbs-ecbs-eecbs/commit/896dd51bd9233cd595b58218febdeba2a9e316d8)
-in about 4 hours 20 minutes, using CPython 3.13.5 on Linux with an AMD Ryzen AI 7
-H 350 and four workers. It used [`full.json`](../scripts/configs/full.json):
-random scenarios 1–25, seed 0, CBS and ECBS at `w = 1.01, 1.05, 1.1, 1.2`,
-and a 60 s cutoff per run. Agent counts increased by 10 as shown below.
+in about 4 hours 20 minutes, using CPython 3.15.2 on Linux with an Intel Core
+i5-10300H (4 cores, 8 threads, 16 GB) and four workers. It used
+[`full.json`](../scripts/configs/full.json): random scenarios 1–25, seed 0, CBS
+and ECBS at `w = 1.01, 1.05, 1.1, 1.2`, and a 60 s cutoff per run. Agent counts
+increased by 10 as shown below. The EECBS ablation and the profiling in the report
+ran on the same machine (see [Reproduction](reproduce.md#3-experiments)).
 
 | Map | Configured agent counts | Runs recorded | Solved |
 | --- | ---: | ---: | ---: |
-| `empty-32-32` | 10–150 | 1,675 | 1,418 |
-| `random-32-32-20` | 10–120 | 1,100 | 819 |
-| `den312d` | 10–120 | 1,225 | 1,017 |
+| `empty-32-32` | 10–150 | 1,675 | 1,420 |
+| `random-32-32-20` | 10–120 | 1,125 | 821 |
+| `den312d` | 10–120 | 1,225 | 1,018 |
 | `warehouse-10-20-10-2-1` | 10–120 | 1,350 | 1,205 |
-| **Total** | | **5,350** | **4,459** |
+| **Total** | | **5,375** | **4,464** |
 
-- Each of the 214 recorded map/solver/agent-count batches contains exactly 25
+- Each of the 215 recorded map/solver/agent-count batches contains exactly 25
   distinct scenarios. Eight map-and-solver combinations stopped at a zero-success
-  level, so 1,025 of the 6,375 configured runs were not started. Do not count
+  level, so 1,000 of the 6,375 configured runs were not started. Do not count
   them as timeouts.
-- All 891 unsolved runs reached the cutoff and left cost fields blank. Every
-  solved run finished within budget. All 1,032 matched cases where both CBS
-  and ECBS solved satisfied `lower bound <= CBS SOC <= ECBS SOC <= w × CBS SOC`.
-- The audit recomputed success rates, runtime quantiles, quality summaries,
-  cost gaps, and paired runtime counts from the CSV. It checked five CSV tables,
-  five LaTeX tables, and 12 PDFs. Resuming left the benchmark CSV byte-for-byte
-  unchanged.
+- All 911 unsolved runs reached the cutoff and left cost fields blank. One solved
+  run finished 0.23 s past the cutoff (`den312d` scenario 12, 110 agents, ECBS
+  `w = 1.05`, 60.23 s): the solvers check the clock between constraint-tree
+  expansions, so the last expansion can overrun slightly. All 1,032 matched cases
+  where both CBS and ECBS solved satisfied
+  `lower bound <= CBS SOC <= ECBS SOC <= w × CBS SOC`.
+- `scripts/analyze.py` at the current `main` produced all tables and figures from
+  this CSV, including constraint-tree size, low-level expansions, peak memory and
+  runtime growth fits.
 
-The artifacts from this run are local in `results/full-896dd51/`; they are not
-committed. Follow the [reproduction commands](reproduce.md#3-experiments) to
-regenerate them. EECBS is demonstrated separately; neither it nor the optional
-C++ reference check was part of this sweep.
+The artifacts from this run are local in `results/full/`; they are not committed.
+Follow the [reproduction commands](reproduce.md#3-experiments) to regenerate
+them. EECBS and the optional C++ reference check were not part of this sweep.
+
+### Independent reproduction
+
+The same configuration and commit were also run on a second machine (AMD Ryzen
+AI 7 H 350, CPython 3.13.5, four workers, about 4 hours 20 minutes; artifacts in
+that machine's `results/full-896dd51/`). Its audit found 214 complete batches of
+25 scenarios, every unsolved run at the cutoff with blank costs, every solved run
+within budget, and all of its 1,032 matched CBS/ECBS cases within the bound.
+Resuming left its CSV byte-for-byte unchanged.
+
+| Map | Runs (this run / reproduction) | Solved (this run / reproduction) |
+| --- | ---: | ---: |
+| `empty-32-32` | 1,675 / 1,675 | 1,420 / 1,418 |
+| `random-32-32-20` | 1,125 / 1,100 | 821 / 819 |
+| `den312d` | 1,225 / 1,225 | 1,018 / 1,017 |
+| `warehouse-10-20-10-2-1` | 1,350 / 1,350 | 1,205 / 1,205 |
+| **Total** | **5,375 / 5,350** | **4,464 / 4,459** |
+
+The runs differ only near the cutoff: a few instances solve just under 60 s on
+one machine and time out on the other. On `random-32-32-20` this moved one
+zero-success level, so the reproduction stopped one batch (25 runs) earlier.
