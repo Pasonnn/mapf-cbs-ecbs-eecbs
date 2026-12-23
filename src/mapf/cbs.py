@@ -1,46 +1,8 @@
-"""Conflict-Based Search (Sharon, Stern, Felner, Sturtevant; AIJ 2015).
+"""CBS (Sharon et al., 2015). Optimal for sum of costs.
 
-Idea
-    Two levels:
-
-    - The high level runs best-first search over a constraint tree (CT). Each CT node
-      holds a constraint set, one path per agent (that agent's shortest path under
-      its constraints), and its cost, the sum of costs (SOC) of those paths.
-    - The low level (:mod:`mapf.low_level_astar`) finds an optimal path for ONE agent
-      under its constraints.
-
-    Pop the cheapest node from OPEN. If its paths have no conflict, it is the answer.
-    Otherwise choose a conflict between agents ``a`` and ``b`` and create two
-    children: one adds a constraint on ``a``, the other on ``b``; each child replans
-    only the newly constrained agent.
-
-Guarantee (optimal SOC)
-    1. Branching is complete: any conflict-free solution satisfying a node's
-       constraints satisfies the constraints of at least one child.
-    2. ``cost(node) <=`` the SOC of every valid solution satisfying the node's
-       constraints, because each path is optimal for its agent under them, and a
-       child's cost is never below its parent's.
-
-    With best-first order on cost, the first conflict-free node popped therefore has
-    the optimal SOC, so ``lb = soc`` when CBS solves an instance. CBS cannot detect
-    unsolvable instances by itself (the CT may be infinite); the timeout stops it.
-
-CT node storage
-    A node stores only its NEW constraint and a pointer to its parent instead of a
-    full constraint list: equally simple, but O(1) extra memory per node instead of
-    O(depth). The constraints of agent ``i`` are rebuilt by walking from the node to
-    the root, O(depth), which is negligible next to the low-level call that follows.
-    Paths are immutable tuples shared between parent and child: a child copies the
-    parent's list of references and replaces only the replanned agent's entry.
-
-Conflicts of a child (incremental)
-    Only agent ``i``'s path changes, so the child's conflicts are the parent's
-    conflicts not involving ``i`` plus the new conflicts between ``i`` and every other
-    agent. This equals recomputing all conflicts from scratch.
-
-OPEN order
-    Lower cost first; ties prefer fewer conflicts (closer to a solution); remaining
-    ties prefer the earlier generated node, so runs are deterministic.
+High level: best-first search on a constraint tree, always expand the cheapest node.
+On a conflict, make 2 children, each adds a constraint to one agent and replans it.
+Low level: space-time A* (low_level_astar.py).
 """
 
 import time
@@ -74,21 +36,20 @@ class CTNode:
         node_id: int,
     ) -> None:
         self.parent = parent  # None at the root
-        self.constraint = constraint  # constraint added at this node; None at root
+        self.constraint = constraint  # only the new constraint, None at root
         self.paths = paths
-        self.cost = cost  # SOC = sum(len(path) - 1)
-        self.conflicts = conflicts  # every conflict between this node's paths
-        self.node_id = node_id  # generation order, for deterministic tie-breaking
+        self.cost = cost  # SOC
+        self.conflicts = conflicts
+        self.node_id = node_id  # creation order, used to break ties
 
 
 def collect_constraints(
     node: CTNode, agent: int, base: ConstraintTable | None = None
 ) -> ConstraintTable:
-    """Constraints of ``agent`` at ``node``: those on the path from node to root.
+    """Get all constraints of `agent` by walking from `node` up to the root.
 
-    ``base`` holds constraints the agent had before the search started (used when
-    CBS solves a sub-problem of a larger search, e.g. for the WDG heuristic).
-    Works for any node type with ``parent`` and ``constraint`` attributes.
+    `base` = constraints the agent already had before (only used by WDG).
+    ECBS/EECBS nodes reuse this too, they also have parent + constraint.
     """
     table = base.copy() if base is not None else ConstraintTable()
     current: CTNode | None = node
@@ -108,7 +69,7 @@ class CBSSolver:
     ) -> None:
         self.instance = instance
         self.conflict_selection = conflict_selection
-        # Optional per-agent constraints that hold in every CT node (sub-problems).
+        # extra constraints for every node, only set when WDG runs CBS on 2 agents
         self.base_constraints = base_constraints or [
             ConstraintTable() for _ in instance.agents
         ]
@@ -116,18 +77,16 @@ class CBSSolver:
     def solve(
         self, timeout_s: float, max_expansions: int | None = None
     ) -> SolverResult:
-        """Run CBS until an optimal solution is found or ``timeout_s`` elapses.
+        """Run until we find the optimal solution or hit the timeout.
 
-        ``max_expansions`` optionally caps the number of CT expansions; hitting it
-        leaves the instance unsolved (``timed_out`` stays False).
+        max_expansions is only used by WDG to cap the work per pair.
         """
         start_time = time.perf_counter()
         result = SolverResult()
         stats = result.stats
         instance = self.instance
 
-        # One planner per agent; its BFS heuristic is computed here (counted in
-        # runtime) and reused for every replan of that agent.
+        # one planner per agent so the BFS heuristic is reused (counted in runtime)
         planners = [
             SpaceTimeAStar(instance.grid, agent.start, agent.goal)
             for agent in instance.agents
@@ -145,12 +104,12 @@ class CBSSolver:
             stats.peak_mem_kb = peak_memory_kb()
             return result
 
-        # Root: each agent's individually optimal path, no constraints.
+        # root: every agent takes its own shortest path, no constraints yet
         root_paths: list[Path] = []
         for agent in range(instance.num_agents):
             path = run_low_level(agent, self.base_constraints[agent].copy())
             if path is None:
-                return finish()  # a goal is unreachable: unsolvable
+                return finish()  # some goal is unreachable
             root_paths.append(path)
         root = CTNode(
             parent=None,
@@ -173,7 +132,7 @@ class CBSSolver:
             stats.ct_expanded += 1
 
             if not node.conflicts:
-                # First conflict-free node popped is optimal (see "Guarantee").
+                # cheapest node and no conflicts -> optimal
                 stats.solved = True
                 stats.soc = stats.lb = node.cost
                 stats.makespan = max(len(path) - 1 for path in node.paths)
@@ -190,7 +149,7 @@ class CBSSolver:
                     )
 
         if __debug__ and stats.solved:
-            # Every returned solution must pass the independent validator.
+            # double check with the validator (skipped with python -O)
             check = validate_solution(instance, result.paths)
             assert check.valid and check.sum_of_costs == stats.soc, (
                 f"CBS returned an invalid solution: {check.error} "
@@ -199,26 +158,26 @@ class CBSSolver:
         return finish()
 
     def _make_child(self, node, constraint, run_low_level, stats) -> CTNode | None:
-        """Child of ``node`` with ``constraint`` added; None if no path exists."""
+        """Make a child with one more constraint (None if the agent has no path)."""
         agent = constraint.agent
         child = CTNode(node, constraint, [], 0, [], -1)
         new_path = run_low_level(
             agent, collect_constraints(child, agent, self.base_constraints[agent])
         )
         if new_path is None:
-            return None  # the agent has no path under this constraint: prune
+            return None  # dead end, drop this child
 
-        child.paths = list(node.paths)  # copies references, not paths
+        child.paths = list(node.paths)  # only copies references
         child.paths[agent] = new_path
         child.cost = node.cost - (len(node.paths[agent]) - 1) + (len(new_path) - 1)
 
-        # Incremental conflicts: keep those not involving `agent`, recompute the rest.
+        # other agents' conflicts are unchanged, only recheck the replanned agent
         child.conflicts = [
             c for c in node.conflicts if c.agent_a != agent and c.agent_b != agent
         ]
         for other in range(len(child.paths)):
             if other != agent:
-                a, b = min(agent, other), max(agent, other)  # keep agent_a < agent_b
+                a, b = min(agent, other), max(agent, other)  # agent_a < agent_b
                 child.conflicts.extend(
                     find_conflicts_between(a, child.paths[a], b, child.paths[b])
                 )

@@ -1,8 +1,7 @@
-"""Independent MAPF solution checker.
+"""Checks a MAPF solution.
 
-Deliberately written as plain O(k^2 * T) loops that reuse no solver code (conflict
-detection, constraints, low level), so a solver bug cannot hide behind the same
-bug in the checker.
+Written with simple loops on purpose and doesn't use any solver code, so a bug in
+the solver can't also hide here.
 """
 
 from collections.abc import Sequence
@@ -15,12 +14,12 @@ from mapf.instance import Instance
 class ValidationResult:
     valid: bool
     error: str = ""
-    sum_of_costs: int = -1  # -1 when invalid
-    makespan: int = -1  # -1 when invalid
+    sum_of_costs: int = -1  # -1 if invalid
+    makespan: int = -1
 
 
 def agent_cost(path: Sequence[int], goal: int) -> int:
-    """Timestep of the last arrival at ``goal``; trailing waits at the goal are free."""
+    """Time of the last arrival at goal (waiting at the goal at the end is free)."""
     for t in range(len(path) - 1, -1, -1):
         if path[t] != goal:
             return t + 1
@@ -30,11 +29,9 @@ def agent_cost(path: Sequence[int], goal: int) -> int:
 def validate_solution(
     instance: Instance, paths: Sequence[Sequence[int]]
 ) -> ValidationResult:
-    """Check one path per agent.
+    """Check paths: start/goal, free cells, legal moves, no vertex/swap conflict.
 
-    Checks: path count, non-empty, correct start and goal, passable cells, every step
-    is a 4-connected move or a wait, no vertex conflict (including with agents parked
-    at their goals after their paths end), and no swap conflict.
+    Agents that finished are treated as standing on their goal.
     """
     grid = instance.grid
     if len(paths) != instance.num_agents:
@@ -47,7 +44,7 @@ def validate_solution(
             return f"cell#{cell}"
         return f"(x={grid.x_of(cell)},y={grid.y_of(cell)})"
 
-    # 1. Each path on its own.
+    # each path by itself
     costs = []
     for agent, (task, path) in enumerate(zip(instance.agents, paths)):
         if not path:
@@ -66,7 +63,7 @@ def validate_solution(
             previous = path[t - 1]
             dx = abs(grid.x_of(cell) - grid.x_of(previous))
             dy = abs(grid.y_of(cell) - grid.y_of(previous))
-            if dx + dy > 1:  # 0 is a wait, 1 is a 4-connected move
+            if dx + dy > 1:  # 0 = wait, 1 = move
                 return ValidationResult(
                     False,
                     f"agent {agent}: invalid move {describe(previous)} -> "
@@ -74,7 +71,7 @@ def validate_solution(
                 )
         costs.append(agent_cost(path, task.goal))
 
-    # 2. Every pair of agents. After its path ends an agent stays at its last cell.
+    # then every pair of agents, time step by time step
     def position(agent: int, t: int) -> int:
         path = paths[agent]
         return path[min(t, len(path) - 1)]

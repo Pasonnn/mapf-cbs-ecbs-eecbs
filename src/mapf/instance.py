@@ -1,24 +1,24 @@
-"""MAPF instances: a grid plus agents loaded from a MovingAI ``.scen`` file."""
+"""MAPF instance = grid + agents read from a MovingAI .scen file."""
 
 from dataclasses import dataclass, field
 from pathlib import Path as FilePath
 
 from mapf.grid import Grid
 
-# path[t] is the agent's cell at timestep t. After the path ends the agent stays at
-# its last cell (its goal) forever.
+# path[t] = cell of the agent at time t. After the last step the agent just stays
+# at its goal.
 Path = tuple[int, ...]
 
 
 class ScenarioFormatError(ValueError):
-    """Raised when a ``.scen`` file is malformed or inconsistent with its map."""
+    """Bad .scen file, or it does not match the map."""
 
 
 @dataclass(frozen=True)
 class AgentTask:
     start: int
     goal: int
-    scen_optimal_length: float = 0.0  # ``optimal_length`` column, reference only
+    scen_optimal_length: float = 0.0  # from the .scen file, not used by solvers
 
 
 @dataclass
@@ -34,11 +34,10 @@ class Instance:
 def load_instance(
     map_path: str | FilePath, scen_path: str | FilePath, num_agents: int
 ) -> Instance:
-    """Load a map and the first ``num_agents`` agents of a scenario.
+    """Load the map and the first `num_agents` agents of the scenario.
 
-    Scenario format: a first line ``version 1``, then one agent per line with nine
-    tab-separated fields: bucket, map, map_width, map_height, start_x, start_y,
-    goal_x, goal_y, optimal_length (``x`` is the column, ``y`` is the row).
+    .scen: "version 1", then one agent per line, 9 tab-separated fields
+    (bucket, map, width, height, start_x, start_y, goal_x, goal_y, optimal_length).
     """
     if num_agents <= 0:
         raise ValueError("num_agents must be positive")
@@ -55,7 +54,7 @@ def load_instance(
             continue
         fields = line.rstrip("\r").split("\t")
         if len(fields) != 9:
-            # Hand-written files sometimes use spaces; MovingAI map names have none.
+            # our hand-made test files use spaces instead of tabs
             fields = line.split()
         if len(fields) != 9:
             raise ScenarioFormatError(f"line {line_number} of {scen_path}: 9 fields")

@@ -1,37 +1,9 @@
-"""Run a grid of MAPF solver runs and append one CSV row per run.
+"""Run all solver/map/k combinations from a JSON config, one CSV row per run.
 
-Usage::
-
-    uv run python scripts/run_benchmark.py --config scripts/configs/full.json \\
-        --out results/benchmark.csv [--jobs 4]
-
-Config (JSON)::
-
-    {
-      "data_dir": "data",              # maps/<map>.map, scens/<map>-<type>-<id>.scen
-      "scen_type": "random",
-      "timeout_s": 60,
-      "seed": 0,
-      "jobs": 4,                       # parallel runs (overridden by --jobs)
-      "solvers": [{"algo": "cbs"}, {"algo": "ecbs", "w": 1.1},
-                  {"algo": "eecbs", "w": 1.1, "options": ["pc", "bypass", "wdg"]}],
-      "maps": [{"name": "random-32-32-20", "scen_ids": [1, 2, 3],
-                "agents": [5, 10, 15]}]
-    }
-
-Behavior:
-
-- Each run is ``python -m mapf.cli`` in its own process. The solver stops itself at
-  ``timeout_s``; if the process is still alive ``KILL_GRACE_S`` later it is killed
-  and recorded as unsolved. Other worker failures stop the sweep without a row
-  for the failed run.
-- Peak memory is the child's ``ru_maxrss`` from ``os.wait4`` (kB on Linux), so it is
-  recorded even for killed runs.
-- Resumable with matching settings and environment: runs already in the CSV
-  are skipped.
-- Early stop per (map, algo, w, options): agent counts are processed in increasing
-  order and once the success rate at some k is 0, larger k are skipped for that group.
-- Run settings and environment are recorded once in ``<output>.env.txt``.
+uv run python scripts/run_benchmark.py --config scripts/configs/full.json \\
+    --out results/benchmark.csv [--jobs 4]
+Each run is a separate mapf.cli process. Can resume, and skips larger k once a k
+solves nothing.
 """
 
 import argparse

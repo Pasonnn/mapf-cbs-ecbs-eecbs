@@ -1,43 +1,8 @@
-"""Profile solvers with cProfile and report where the time goes.
+"""Profile the solvers with cProfile and show which files take the time.
 
-Usage::
-
-    uv run python -O scripts/profile_solver.py --config scripts/configs/profile.json \\
-        --out results/profile
-
-Config (JSON)::
-
-    {
-      "data_dir": "data",
-      "timeout_s": 120,
-      "cases": [{"name": "cbs-random-k20", "map": "random-32-32-20",
-                 "scen": "random-32-32-20-random-1.scen", "agents": 20,
-                 "algo": "cbs"},
-                {"name": "eecbs-wdg", ..., "algo": "eecbs", "w": 1.05,
-                 "options": ["wdg"]}]
-    }
-
-For every case this writes, into ``--out``:
-
-- ``<name>.prof``: raw cProfile data (open with ``python -m pstats`` or snakeviz);
-- ``<name>.txt``: solver statistics plus the top functions by own time and by
-  cumulative time.
-
-and two tables over all cases, one column per source file of ``mapf``:
-
-- ``components_own.csv``: share of total time spent *inside* the file's own
-  functions (exclusive time). C built-ins (heapq, set/dict methods, ...) are
-  ``builtins``; other Python code outside ``src/mapf`` is ``stdlib``.
-- ``components_inclusive.csv``: share of total time spent in the file's functions
-  *including* everything they call (largest cumulative time of any function in
-  the file). Shares of different files overlap and need not sum to 1. Example:
-  with the WDG heuristic, EECBS runs a 2-agent CBS per conflicting pair, so
-  ``cbs.py`` gets a large inclusive share in an EECBS run: that is the WDG cost
-  (``wdg.py`` itself only holds the cheap vertex-cover step).
-
-Run with ``-O``: the solvers' validator asserts (``if __debug__``) would otherwise
-show up as a component of their own. Profiling roughly doubles the runtime, so the
-absolute times are not comparable with the benchmark; the shares are what matter.
+uv run python -O scripts/profile_solver.py --config scripts/configs/profile.json \\
+    --out results/profile
+Run with -O so the validator asserts don't show up in the profile.
 """
 
 import argparse
@@ -99,8 +64,8 @@ def component_shares(stats: pstats.Stats) -> tuple[dict, dict]:
     for (filename, _, _), (_, _, tottime, cumtime, _) in stats.stats.items():
         component = component_of(filename)
         own_time[component] += tottime
-        # Max, not sum: a caller's cumulative time already contains its callees'
-        # time in the same file, so summing would count it twice.
+        # max instead of sum, otherwise callers and callees in the same file
+        # get counted twice
         inclusive[component] = max(inclusive[component], cumtime)
     total = sum(own_time.values()) or 1.0
     return (
@@ -139,7 +104,7 @@ def profile_case(case: dict, data_dir: Path, timeout_s: float, out: Path) -> dic
     stats.sort_stats("cumulative").print_stats(TOP_FUNCTIONS)
     (out / f"{case['name']}.txt").write_text(summary + stream.getvalue())
 
-    # Shares need the full paths, so use a fresh (unstripped) Stats object.
+    # need full file paths here, so load the stats again
     own, inclusive = component_shares(pstats.Stats(profiler))
     print(summary.rstrip())
     print("    own time / inclusive time:")

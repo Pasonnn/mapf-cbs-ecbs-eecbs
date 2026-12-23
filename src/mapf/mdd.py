@@ -1,27 +1,7 @@
-"""Multi-valued decision diagrams (MDDs) and conflict classification.
+"""MDD (multi-valued decision diagram) and cardinal conflict check (ICBS).
 
-MDD
-    For one agent, a ``depth``, and the agent's constraints, the MDD lists for every
-    timestep ``t <= depth`` the set of cells the agent can occupy at ``t`` on SOME
-    constraint-respecting path that is at the goal at ``depth`` and can stay there
-    (so every path in the MDD has cost at most ``depth``). ``levels[t]`` is that set.
-
-    Built in two sweeps: forward from ``(start, 0)`` keeping cells that can still
-    reach the goal in time (``h <= depth - t``) and respect vertex/edge constraints,
-    then backward from ``(goal, depth)`` keeping only cells with a valid successor.
-
-Cardinal conflicts (Boyarski et al., ICBS)
-    Using the MDD at the agent's CURRENT path cost: if ``levels[t] == {v}``, every
-    path of cost <= current cost is at ``v`` at ``t``, so forbidding ``(v, t)`` forces
-    the agent's cost up. A conflict is
-
-    - cardinal: true for both agents (both children cost more),
-    - semi-cardinal: true for exactly one agent,
-    - non-cardinal: true for neither.
-
-    After ``depth`` the agent is parked at its goal in every path, so a conflict at a
-    later timestep on the goal is cardinal for that agent. Classification only
-    changes which conflict is split first; it never affects correctness or bounds.
+A conflict is cardinal for an agent if all its paths of the current cost go through
+it, so splitting there must raise that agent's cost. Only used to pick conflicts.
 """
 
 from enum import IntEnum
@@ -49,11 +29,15 @@ def build_mdd(
     constraints: ConstraintTable,
     heuristic: list[int],
 ) -> Mdd | None:
-    """MDD of all valid paths of cost <= ``depth``; None if there is no such path."""
+    """levels[t] = cells used at time t by some valid path of cost <= depth.
+
+    Forward pass from the start, then a backward pass from the goal to keep only
+    cells that really lead to it. None if there is no such path.
+    """
     if constraints.is_vertex_forbidden(start, 0) or not 0 <= heuristic[start] <= depth:
         return None
     if constraints.latest_vertex_constraint_at(goal) > depth:
-        return None  # the agent could not stay at its goal after ``depth``
+        return None  # can't stay on the goal after `depth`
 
     def allowed(cell: int, next_cell: int, t: int) -> bool:
         if constraints.is_vertex_forbidden(next_cell, t + 1):
@@ -89,19 +73,19 @@ def build_mdd(
 
 
 def is_forced(mdd: Mdd, cell: int, t: int) -> bool:
-    """True if every path in the MDD is at ``cell`` at timestep ``t``."""
+    """True if every path in the MDD is at `cell` at time t."""
     if t < len(mdd):
         return mdd[t] == {cell}
-    return mdd[-1] == {cell}  # after the last level the agent is parked at its goal
+    return mdd[-1] == {cell}  # after the last level it just waits at the goal
 
 
 def classify_conflict(conflict: Conflict, mdd_a: Mdd, mdd_b: Mdd) -> Cardinality:
-    """Cardinality of ``conflict`` given the MDDs of ``agent_a`` and ``agent_b``."""
+    """Cardinal if both agents are forced through the conflict, semi if only one."""
     c = conflict
     if c.kind is ConflictKind.VERTEX:
         forced_a = is_forced(mdd_a, c.cell, c.t)
         forced_b = is_forced(mdd_b, c.cell, c.t)
-    else:  # a moves cell -> cell2, b moves cell2 -> cell during t -> t + 1
+    else:  # swap
         forced_a = is_forced(mdd_a, c.cell, c.t) and is_forced(mdd_a, c.cell2, c.t + 1)
         forced_b = is_forced(mdd_b, c.cell2, c.t) and is_forced(mdd_b, c.cell, c.t + 1)
     return Cardinality(2 - forced_a - forced_b)

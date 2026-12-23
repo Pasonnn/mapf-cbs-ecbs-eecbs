@@ -1,62 +1,8 @@
-"""Explicit Estimation CBS (EECBS; Li, Ruml, Koenig; AAAI 2021, arXiv:2010.01367).
+"""EECBS (Li, Ruml, Koenig, AAAI 2021): ECBS with Explicit Estimation Search.
 
-Idea
-    Like ECBS, the low level is focal search (:mod:`mapf.low_level_focal`) and every
-    CT node ``N`` has ``cost(N)`` (SOC of its paths) and per-agent lower bounds
-    ``LB_i``. The high level replaces ECBS's single FOCAL list with Explicit
-    Estimation Search (EES, Thayer & Ruml 2011), which uses three orders over the
-    same set of unexpanded nodes:
-
-    - CLEANUP, by the admissible key ``lb(N) = max(sum LB_i + h(N), lb(parent))``.
-      ``h`` is 0, or the WDG heuristic with ``--wdg``. ``LB = min lb`` over CLEANUP.
-    - OPEN, by the inadmissible estimate ``f_hat(N) = cost(N) + h_hat(N)`` of the
-      cost of the best solution below ``N``.
-    - FOCAL, the OPEN nodes with ``f_hat(N) <= w * LB``, by ``d_hat(N)``, the
-      estimated number of expansions still needed below ``N``.
-
-    Node selection (the EES rule):
-
-    1. the head of FOCAL if ``cost <= w * LB``  (looks closest to a solution),
-    2. else the head of OPEN if ``cost <= w * LB``  (looks cheapest),
-    3. else the head of CLEANUP  (raises ``LB``).
-
-    The first conflict-free node selected is returned.
-
-Online learning of h_hat and d_hat
-    ``d(N)`` is the number of conflicts of ``N``. After each expansion with children,
-    take the child ``C`` with the smallest ``cost + h`` and record the one-step
-    errors ``eps_h = (cost(C) + h(C)) - (cost(N) + h(N))`` and
-    ``eps_d = d(C) - (d(N) - 1)``. With their running means ``mean_h`` (clamped to
-    ``>= 0``) and ``mean_d`` (clamped to ``<= 0.99``):
-
-        d_hat(N) = d(N) / (1 - mean_d),   h_hat(N) = h(N) + mean_h * d_hat(N).
-
-    A node's estimates are computed when it is inserted and are not refreshed later
-    (a simplification; estimates only steer the search, never the bound).
-
-Guarantee: ``cost(solution) <= w * C*``
-    1. ``LB <= C*``: CLEANUP always contains a node ``N'`` whose constraints are
-       satisfied by an optimal solution (complete branching). ``sum LB_i(N') + h(N')
-       <= C*`` because each ``LB_i`` is at most agent ``i``'s optimal cost under
-       ``N'`` and ``h`` is admissible; taking the max with the parent's key keeps it
-       valid since adding constraints never lowers the optimum.
-    2. Invariant ``cost(N) <= w * sum LB_i(N) <= w * lb(N)`` for every node: the low
-       level returns ``cost_i <= w * LB_i``; children keep the parent's ``LB_i`` or
-       a larger one; bypass only adopts a path that is not more expensive.
-    3. So the CLEANUP head ``N`` has ``cost(N) <= w * lb(N) = w * LB``: rule 3 also
-       satisfies ``cost <= w * LB``, and the returned node has
-       ``cost <= w * LB <= w * C*``. The solver reports ``lb = LB``.
-
-Enhancements (each switchable for ablation)
-    ``prioritize_conflicts``: split cardinal before semi-cardinal before
-        non-cardinal conflicts (MDDs, :mod:`mapf.mdd`); ties by earliest timestep.
-    ``bypass``: when a child's new path for the constrained agent is not more
-        expensive than the parent's and the child has fewer conflicts, adopt that
-        path in the parent instead of branching (the path also satisfies the
-        parent's constraints), and put the parent back into the queues.
-    ``wdg``: ``h(N)`` is the WDG heuristic (:mod:`mapf.wdg`). Computing it also
-        yields the optimal cost ``c_i`` of each agent in a conflicting pair, which
-        tightens ``LB_i := max(LB_i, c_i)``.
+High level keeps 3 lists: CLEANUP by lb, OPEN by f_hat, FOCAL by d_hat (estimates
+learned online). Every expanded node has cost <= w * LB, so the bound still holds.
+Optional: conflict priority (MDD), bypass, and the WDG heuristic.
 """
 
 import time
@@ -86,8 +32,8 @@ from mapf.stats import SolverResult, peak_memory_kb
 from mapf.validator import validate_solution
 from mapf.wdg import min_weight_vertex_cover
 
-MAX_MEAN_D = 0.99
-WDG_PAIR_MAX_EXPANSIONS = 64  # CT expansions allowed for one two-agent CBS
+MAX_MEAN_D = 0.99  # keeps 1 - mean_d > 0
+WDG_PAIR_MAX_EXPANSIONS = 64  # limit for the small CBS run on each pair
 WDG_PAIR_TIMEOUT_S = 1.0
 
 
@@ -99,7 +45,7 @@ class EECBSOptions:
 
     @property
     def label(self) -> str:
-        """Short name for CSV rows: e.g. ``pc+bypass+wdg``; empty if none."""
+        """Name for the CSV, e.g. "pc+bypass+wdg" ("" if nothing is on)."""
         names = [
             name
             for name, enabled in (
@@ -123,18 +69,17 @@ class EECBSNode:
         self.parent: EECBSNode | None = parent
         self.constraint: AgentConstraint | None = constraint
         self.paths: list[Path] = paths
-        self.path_lbs: list[int] = path_lbs  # LB_i <= optimal cost of agent i here
+        self.path_lbs: list[int] = path_lbs  # lower bound for each agent
         self.cost = sum(len(path) - 1 for path in paths)
         self.conflicts: list[Conflict] = conflicts
-        self.h = 0  # admissible estimate added to sum LB_i (WDG or 0)
-        self.lb = 0  # CLEANUP key, <= optimal SOC under this node's constraints
+        self.h = 0  # WDG value, 0 if WDG is off
+        self.lb = 0  # sum(path_lbs) + h, the CLEANUP key
         self.d_hat = 0.0
         self.f_hat = 0.0
         self.node_id = node_id
-        self.version = 0  # bumped when bypass changes the node; stale heap entries
-        self.closed = False  # selected for expansion (until re-inserted by bypass)
-        # Caches that depend only on the agent's constraints (MDD also on its path
-        # cost); children inherit the entries of agents they do not replan.
+        self.version = 0  # +1 on bypass, so old heap entries become invalid
+        self.closed = False
+        # caches, a child copies them except for the agent it replanned
         self.mdds: dict[int, Mdd | None] = {}
         self.optimal_costs: dict[int, int] = {}
         self.deltas: dict[tuple[int, int], int] = {}
@@ -155,10 +100,8 @@ class EECBSSolver:
         self.options = options or EECBSOptions()
         self.conflict_selection = conflict_selection
 
-    # ------------------------------------------------------------------ search --
-
     def solve(self, timeout_s: float) -> SolverResult:
-        """Run EECBS until a w-suboptimal solution is found or ``timeout_s`` elapses."""
+        """Run until we find a solution with cost <= w * optimal, or time out."""
         start_time = time.perf_counter()
         result = SolverResult()
         stats = self._stats = result.stats
@@ -169,7 +112,7 @@ class EECBSSolver:
             for agent in instance.agents
         ]
         self._optimal_planners: dict[int, SpaceTimeAStar] = {}
-        self._error_sums = [0.0, 0.0]  # sums of one-step errors in h and d
+        self._error_sums = [0.0, 0.0]  # running sums of the errors of h and d
         self._error_count = 0
 
         def finish() -> SolverResult:
@@ -184,7 +127,7 @@ class EECBSSolver:
                 agent, ConstraintTable(), ConflictAvoidanceTable(root_paths)
             )
             if not low.found:
-                return finish()  # a goal is unreachable: unsolvable
+                return finish()  # some goal is unreachable
             root_paths.append(low.path)
             root_lbs.append(low.lower_bound)
         root = EECBSNode(
@@ -193,12 +136,12 @@ class EECBSSolver:
         stats.ct_generated = 1
         self._evaluate(root, floor=0)
 
-        # One set of unexpanded nodes, three heaps over it (lazy deletion: an entry
-        # is live only if its node is not closed and the versions match).
-        cleanup: list = []  # (lb, id, version, node)
-        open_list: list = []  # (f_hat, id, version, node)
-        focal: list = []  # (d_hat, f_hat, id, version, node), f_hat <= bound
-        outside_focal: list = []  # (f_hat, id, version, node), f_hat > bound
+        # 3 heaps over the same nodes. An entry is skipped if the node is closed
+        # or its version changed (lazy delete).
+        cleanup: list = []  # by lb
+        open_list: list = []  # by f_hat
+        focal: list = []  # by d_hat, only nodes with f_hat <= w * LB
+        outside_focal: list = []  # f_hat > w * LB, wait here until LB grows
         lower_bound = root.lb
         bound = w * lower_bound + BOUND_EPS
 
@@ -228,9 +171,9 @@ class EECBSSolver:
                 break
             best_lb = head(cleanup)
             if best_lb is None:
-                break  # every branch pruned: unsolvable
+                break  # nothing left, no solution
             if best_lb.lb > lower_bound:
-                # LB never decreases (children's keys are floored by their parent's).
+                # LB never goes down, a child's lb is at least its parent's
                 lower_bound = best_lb.lb
                 bound = w * lower_bound + BOUND_EPS
                 while outside_focal and outside_focal[0][0] <= bound:
@@ -239,6 +182,8 @@ class EECBSSolver:
                         node = entry[-1]
                         heappush(focal, (node.d_hat, *entry))
 
+            # EES rule: FOCAL head, else OPEN head, else CLEANUP head.
+            # the CLEANUP head always has cost <= w * LB, so the bound holds
             limit = w * lower_bound + BOUND_EPS
             best_d_hat, best_f_hat = head(focal), head(open_list)
             if best_d_hat is not None and best_d_hat.cost <= limit:
@@ -282,7 +227,7 @@ class EECBSSolver:
             ):
                 self._adopt(node, child, agent)
                 self._stats.bypasses += 1
-                insert(node)  # back into the queues with its new version
+                insert(node)  # put it back with the new version
                 return
             children.append(child)
 
@@ -290,6 +235,7 @@ class EECBSSolver:
             self._evaluate(child, floor=node.lb)
             insert(child)
         if children:
+            # learn the one-step error of h and d from the best child
             best = min(children, key=lambda c: c.cost + c.h)
             self._error_sums[0] += (best.cost + best.h) - (node.cost + node.h)
             self._error_sums[1] += len(best.conflicts) - (len(node.conflicts) - 1)
@@ -298,7 +244,7 @@ class EECBSSolver:
     def _make_child(
         self, node: EECBSNode, constraint: AgentConstraint
     ) -> EECBSNode | None:
-        """Child with ``constraint`` added and its agent replanned; None if no path."""
+        """Same as in ECBS, plus copying the caches."""
         agent = constraint.agent
         child = EECBSNode(node, constraint, [], [], [], -1)
         others = (path for other, path in enumerate(node.paths) if other != agent)
@@ -311,7 +257,7 @@ class EECBSSolver:
         child.paths[agent] = low.path
         child.cost = node.cost - (len(node.paths[agent]) - 1) + (len(low.path) - 1)
         child.path_lbs = list(node.path_lbs)
-        # More constraints never lower the optimum, so the parent's bound stays valid.
+        # a new constraint can't make the optimum smaller, so keep the larger bound
         child.path_lbs[agent] = max(low.lower_bound, node.path_lbs[agent])
         child.conflicts = self._conflicts_after_replan(
             node.conflicts, child.paths, agent
@@ -326,14 +272,17 @@ class EECBSSolver:
         return child
 
     def _adopt(self, node: EECBSNode, child: EECBSNode, agent: int) -> None:
-        """Bypass: give ``node`` the child's path for ``agent`` (same constraints)."""
+        """Bypass: take the child's path into node instead of splitting.
+
+        The new path is not longer and has fewer conflicts.
+        """
         node.paths[agent] = child.paths[agent]
         node.cost = child.cost
         node.conflicts = child.conflicts
-        node.mdds.pop(agent, None)  # the path cost may have changed
+        node.mdds.pop(agent, None)  # path cost may have changed
         node.version += 1
         node.closed = False
-        self._evaluate(node, floor=node.lb)  # LB_i, optimal costs, deltas unchanged
+        self._evaluate(node, floor=node.lb)
 
     @staticmethod
     def _conflicts_after_replan(old_conflicts, paths, agent) -> list[Conflict]:
@@ -345,7 +294,11 @@ class EECBSSolver:
         return conflicts
 
     def _evaluate(self, node: EECBSNode, floor: int) -> None:
-        """Compute h, the CLEANUP key, and the learned estimates d_hat and f_hat."""
+        """Set h, lb, d_hat and f_hat.
+
+        d_hat = d / (1 - mean_d), f_hat = cost + h + mean_h * d_hat.
+        Not updated later when the error averages change.
+        """
         num_conflicts = len(node.conflicts)
         node.h = self._wdg(node) if self.options.wdg and num_conflicts else 0
         node.lb = max(sum(node.path_lbs) + node.h, floor)
@@ -364,9 +317,8 @@ class EECBSSolver:
         self._stats.ll_generated += low.nodes_generated
         return low
 
-    # ----------------------------------------------------- conflict priorities --
-
     def _choose_conflict(self, node: EECBSNode) -> Conflict:
+        """Cardinal > semi-cardinal > non-cardinal, then earliest (if pc is on)."""
         if not self.options.prioritize_conflicts:
             return choose_conflict(node.conflicts, self.conflict_selection)
         best, best_key = None, None
@@ -377,7 +329,7 @@ class EECBSSolver:
                 self._mdd(node, conflict.agent_b),
             )
             if cardinality is Cardinality.CARDINAL:
-                return conflict  # earliest cardinal conflict: cannot do better
+                return conflict  # can't do better than the earliest cardinal
             key = (cardinality, conflict.t)
             if best_key is None or key < best_key:
                 best, best_key = conflict, key
@@ -398,9 +350,8 @@ class EECBSSolver:
         assert mdd is not None, "the agent's own path must lie in its MDD"
         return mdd
 
-    # ----------------------------------------------------------------- WDG -------
-
     def _wdg(self, node: EECBSNode) -> int:
+        """h = min vertex cover of the dependency graph (edge weight = delta)."""
         pairs = sorted({(c.agent_a, c.agent_b) for c in node.conflicts})
         edges = {}
         for pair in pairs:
@@ -411,7 +362,7 @@ class EECBSSolver:
         return min_weight_vertex_cover(edges)
 
     def _optimal_cost(self, node: EECBSNode, agent: int) -> int:
-        """Optimal cost of ``agent`` under ``node``'s constraints; tightens LB_i."""
+        """Optimal cost of agent at this node; also used to raise its LB."""
         if agent not in node.optimal_costs:
             if agent not in self._optimal_planners:
                 task = self.instance.agents[agent]
@@ -423,14 +374,17 @@ class EECBSSolver:
             )
             self._stats.ll_calls += 1
             self._stats.ll_expanded += low.nodes_expanded
-            # The node's own path satisfies its constraints, so a path exists.
+            # never None: the node's own path already satisfies the constraints
             node.optimal_costs[agent] = len(low.path) - 1
         cost = node.optimal_costs[agent]
         node.path_lbs[agent] = max(node.path_lbs[agent], cost)
         return cost
 
     def _pair_delta(self, node: EECBSNode, i: int, j: int) -> int:
-        """delta_ij = C*_ij - c_i - c_j, or 0 if the two-agent CBS hits its limit."""
+        """delta = (optimal cost of i and j together) - c_i - c_j.
+
+        Solved with a small CBS; 0 if it hits the limit (still a valid h).
+        """
         c_i, c_j = self._optimal_cost(node, i), self._optimal_cost(node, j)
         pair = Instance(
             self.instance.grid, [self.instance.agents[i], self.instance.agents[j]]

@@ -1,14 +1,7 @@
-"""Command-line solver: run one instance and append one CSV row.
+"""Solve one instance and append one row to a CSV file.
 
-Usage::
-
-    python -m mapf.cli --map M --scen S --agents K --algo {cbs,ecbs,eecbs} \\
-        --w 1.1 --timeout 60 --seed 0 --out result.csv [--paths paths.json] \\
-        [--prioritize-conflicts] [--bypass] [--wdg]      # EECBS options
-
-Each successful run (valid arguments, loadable instance) appends EXACTLY ONE row.
-Unsolved runs (timeout or unsolvable) have ``solved=0`` and empty cost fields.
-Argument or input errors print to stderr, write no row, and exit with code 2.
+Unsolved runs get solved=0 and empty cost columns. Bad arguments or input files
+print an error, write nothing and exit with code 2.
 """
 
 import argparse
@@ -29,14 +22,14 @@ from mapf.stats import SolverResult
 CSV_COLUMNS = [
     "map", "scen", "k", "algo", "w", "solved", "runtime_s", "soc", "lb", "subopt",
     "ct_generated", "ct_expanded", "ll_expanded", "peak_mem_kb", "seed",
-    # Extra columns required by README/AGENTS.md for reproducible results:
+    # extra columns so every result can be traced back
     "makespan", "timeout_s", "commit",
-    "options",  # EECBS enhancements, e.g. "pc+bypass+wdg"; empty otherwise
+    "options",  # EECBS flags, e.g. "pc+bypass+wdg"
 ]  # fmt: skip
 
 
 def current_commit() -> str:
-    """Short commit hash of this repository, ``-dirty`` if modified; else unknown."""
+    """Short git hash (+ "-dirty" if there are local changes), or "unknown"."""
     repo = Path(__file__).resolve().parents[2]
     try:
         commit = subprocess.run(
@@ -78,7 +71,7 @@ def csv_row(
         "options": options,
     }
     if stats.solved:
-        # lb == 0 only when every agent starts at its goal, so soc == lb == 0.
+        # lb is 0 only if every agent already starts on its goal
         subopt = stats.soc / stats.lb if stats.lb > 0 else 1.0
         row.update(
             soc=stats.soc, lb=stats.lb, subopt=f"{subopt:.6f}", makespan=stats.makespan
@@ -96,7 +89,7 @@ def append_csv_row(out_path: Path, row: dict) -> None:
 
 
 def write_paths(path_file: Path, instance: Instance, result: SolverResult) -> None:
-    """Write paths as JSON ``(row, column)`` lists, ready for mapf.visualization."""
+    """Save paths as (row, column) lists in JSON, for the visualization."""
     grid = instance.grid
     obstacles = [
         grid.position(cell)
@@ -149,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         print("--timeout must be positive and finite", file=sys.stderr)
         return 2
-    # CBS is optimal and ignores --w; record 1 to avoid misleading rows.
+    # CBS doesn't use w, write 1 so the CSV isn't confusing
     w = 1.0 if args.algo == "cbs" else args.w
 
     try:

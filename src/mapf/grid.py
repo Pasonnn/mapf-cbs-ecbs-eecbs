@@ -1,9 +1,6 @@
-"""4-connected grid maps in the MovingAI ``.map`` format.
+"""Grid map loaded from a MovingAI .map file.
 
-Cells are identified by one integer, ``cell = y * width + x``, where ``x`` is the
-column and ``y`` is the row (the MovingAI convention). All solver modules work with
-these indices only; :meth:`Grid.position` converts a cell to the ``(row, column)``
-pairs used by :mod:`mapf.visualization`.
+A cell is a single int: cell = y * width + x (x = column, y = row).
 """
 
 from collections import deque
@@ -11,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 UNREACHABLE = -1
-PASSABLE_CHARS = frozenset(".GS")  # every other character ('@', 'O', 'T', 'W') blocks
+PASSABLE_CHARS = frozenset(".GS")  # '@', 'O', 'T', 'W' are obstacles
 
 
 class MapFormatError(ValueError):
@@ -19,7 +16,7 @@ class MapFormatError(ValueError):
 
 
 class Grid:
-    """Static 4-connected grid with precomputed neighbor lists."""
+    """4-connected grid, neighbors are precomputed."""
 
     def __init__(self, rows: Sequence[str]) -> None:
         if not rows or not rows[0]:
@@ -32,14 +29,14 @@ class Grid:
         self.height = len(rows)
         self._passable = [char in PASSABLE_CHARS for row in rows for char in row]
         self.num_passable = sum(self._passable)
-        # Neighbor lists are computed once so search loops never allocate them.
+        # compute neighbors once, A* calls neighbors() a lot
         self._neighbors = [
             self._compute_neighbors(cell) for cell in range(self.num_cells)
         ]
 
     @classmethod
     def from_file(cls, path: str | Path) -> "Grid":
-        """Load a MovingAI map: ``type``, ``height H``, ``width W``, ``map``, H rows."""
+        """Read a MovingAI map (header: type, height, width, map, then the rows)."""
         lines = Path(path).read_text().splitlines()
         height = width = -1
         index = 0
@@ -82,7 +79,7 @@ class Grid:
         return cell // self.width
 
     def position(self, cell: int) -> tuple[int, int]:
-        """Return ``(row, column)``, the coordinate order used by visualization."""
+        """(row, column), used by the visualization."""
         return self.y_of(cell), self.x_of(cell)
 
     def in_bounds(self, x: int, y: int) -> bool:
@@ -98,13 +95,13 @@ class Grid:
         return self.in_bounds(x, y) and self._passable[self.cell_at(x, y)]
 
     def neighbors(self, cell: int) -> tuple[int, ...]:
-        """Passable cells adjacent to ``cell`` (N/S/E/W). Waiting is not included."""
+        """Free cells next to `cell` (N/S/E/W), not including wait."""
         return self._neighbors[cell]
 
     def bfs_distances_from(self, source: int) -> list[int]:
-        """Shortest step counts from ``source``; :data:`UNREACHABLE` if disconnected.
+        """BFS distance from source to every cell (UNREACHABLE if no path).
 
-        The graph is undirected, so these are also the distances *to* ``source``.
+        Grid is undirected so this is also the distance to source.
         """
         distances = [UNREACHABLE] * self.num_cells
         if not self.is_passable(source):

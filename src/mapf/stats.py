@@ -1,5 +1,5 @@
 
-"""Search statistics and solver results."""
+"""Counters and result object shared by all solvers."""
 
 import sys
 from dataclasses import dataclass, field
@@ -37,7 +37,7 @@ class SolverResult:
 
 
 def peak_memory_kb() -> int:
-    """Peak resident memory of this process in kB."""
+    """Peak RAM (RSS) of the process in kB."""
     if sys.platform == "win32":
         class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
             _fields_ = [

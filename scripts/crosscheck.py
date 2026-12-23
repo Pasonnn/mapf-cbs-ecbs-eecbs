@@ -1,18 +1,7 @@
-"""Compare our solvers with the reference EECBS binary on the same instances.
+"""Compare our solvers with the reference EECBS binary (run via crosscheck.sh).
 
-Run through ``scripts/crosscheck.sh``, which builds the reference binary first.
-
-For each instance (map, scenario, k):
-
-- w = 1: our CBS and the reference EECBS with ``--suboptimality=1`` are both
-  optimal, so their sums of costs must match EXACTLY.
-- w = W (default 1.1): our ECBS and the reference EECBS with ``--suboptimality=W``;
-  we compare how many instances each solves and check that every SOC is within
-  ``W`` times the optimum from the w = 1 runs.
-
-A mismatch means a bug in OUR code (or a convention difference to explain), never a
-reason to copy the reference implementation. Rows go to ``results/crosscheck.csv``;
-the exit code is 1 if any w = 1 SOC differs or a bound is violated.
+w = 1: our CBS and EECBS --suboptimality=1 must give exactly the same SOC.
+w = W: our ECBS must stay within W * optimal. Exit code 1 if anything is off.
 """
 
 import argparse
