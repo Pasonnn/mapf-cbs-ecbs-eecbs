@@ -1,43 +1,8 @@
-"""Enhanced CBS (ECBS; Barer, Sharon, Stern, Felner; SoCS 2014).
+"""ECBS (Barer et al., 2014): CBS with focal search on both levels.
 
-Idea
-    CBS with focal search at BOTH levels, returning a solution whose sum of costs is
-    at most ``w`` times optimal (``w >= 1``).
-
-    - Low level (:mod:`mapf.low_level_focal`): for agent ``i`` it returns a path of
-      cost ``<= w * LB_i`` and a lower bound ``LB_i <= C*_i``, the optimal cost of
-      ``i`` under the node's constraints. Among near-optimal paths it prefers those
-      with fewer conflicts with the other agents' current paths.
-    - High level: every CT node stores ``cost`` (SOC of its paths) and
-      ``lb = sum of LB_i``. ``LB = min lb`` over OPEN. FOCAL holds the OPEN nodes
-      with ``cost <= w * LB``; the node with the fewest conflicts is expanded next.
-
-    Otherwise it is CBS: branch on a conflict (selection policy in
-    :func:`mapf.conflict.choose_conflict`), replan only the constrained agent, prune
-    a child whose agent has no path, and stop at the first conflict-free node popped.
-
-Guarantee: ``cost(solution) <= w * C*``
-    1. ``LB <= C*`` at every moment. Branching is complete (as in CBS), so OPEN
-       always contains a node ``N`` whose constraints are satisfied by an optimal
-       solution ``S*``. For ``N``, ``LB_i <= C*_i(N) <= cost of agent i in S*``
-       (``S*``'s path for ``i`` satisfies ``N``'s constraints), so
-       ``lb(N) <= SOC(S*) = C*`` and ``LB <= lb(N) <= C*``.
-    2. The returned node came from FOCAL: ``cost <= w * LB <= w * C*``.
-
-    The solver reports ``lb = LB`` at termination, so ``soc / lb`` is a proven upper
-    bound on the true suboptimality. With ``w = 1`` it returns an optimal solution.
-
-Lower bounds of children
-    A child keeps its parent's ``LB_j`` for every agent ``j`` it does not replan. For
-    the replanned agent it uses ``max(new LB_i, parent LB_i)``: adding a constraint
-    can only raise ``C*_i``, so the parent's bound stays valid and the max is the
-    tighter one. Hence ``lb(child) >= lb(parent)``, which makes ``LB`` non-decreasing
-    and lets FOCAL be maintained like the low level's (nodes never leave FOCAL; nodes
-    with ``cost > w * LB`` wait in a heap ordered by cost until the bound grows).
-
-Conflict-avoidance table
-    When agent ``i`` is (re)planned, the table holds the node's current paths of all
-    other agents (at the root: the agents planned before ``i``).
+Each node has cost (SOC) and lb (sum of the agents' lower bounds), LB = min lb in OPEN.
+We expand the node with fewest conflicts among cost <= w * LB.
+LB <= optimal, so the answer costs at most w * optimal.
 """
 
 import time
@@ -87,11 +52,11 @@ class ECBSNode:
         node_id: int,
     ) -> None:
         self.parent = parent  # None at the root
-        self.constraint = constraint  # constraint added at this node; None at root
+        self.constraint = constraint  # only the new constraint, None at root
         self.paths = paths
-        self.path_lbs = path_lbs  # LB_i <= optimal cost of agent i here
+        self.path_lbs = path_lbs  # lower bound for each agent
         self.cost = sum(len(path) - 1 for path in paths)  # SOC
-        self.lb = sum(path_lbs)  # <= optimal SOC under this node's constraints
+        self.lb = sum(path_lbs)
         self.conflicts = conflicts
         self.node_id = node_id
         self.expanded = False
@@ -111,7 +76,7 @@ class ECBSSolver:
         self.conflict_selection = conflict_selection
 
     def solve(self, timeout_s: float) -> SolverResult:
-        """Run ECBS until a w-suboptimal solution is found or ``timeout_s`` elapses."""
+        """Run until we find a solution with cost <= w * optimal, or time out."""
         start_time = time.perf_counter()
         result = SolverResult()
         stats = result.stats
@@ -127,7 +92,7 @@ class ECBSSolver:
             stats.peak_mem_kb = peak_memory_kb()
             return result
 
-        # Root: plan agents one by one, avoiding the agents planned before.
+        # root: plan agents one by one, each one avoids the ones before it
         root_paths: list[Path] = []
         root_lbs: list[int] = []
         for agent in range(instance.num_agents):
@@ -135,7 +100,7 @@ class ECBSSolver:
                 agent, ConstraintTable(), ConflictAvoidanceTable(root_paths)
             )
             if not low.found:
-                return finish()  # a goal is unreachable: unsolvable
+                return finish()  # some goal is unreachable
             root_paths.append(low.path)
             root_lbs.append(low.lower_bound)
         root = ECBSNode(
@@ -143,10 +108,10 @@ class ECBSSolver:
         )
         stats.ct_generated = 1
 
-        # OPEN = every generated, unexpanded node. Three heaps over it (lazy deletion):
-        open_by_lb: list = []  # (lb, id, node): gives LB = min lb
-        focal: list = []  # (#conflicts, cost, id, node): nodes with cost <= bound
-        outside_focal: list = []  # (cost, id, node): nodes with cost > bound
+        # 3 heaps over OPEN, expanded nodes are skipped when popped (lazy delete)
+        open_by_lb: list = []  # to get LB = min lb
+        focal: list = []  # cost <= w * LB, sorted by number of conflicts
+        outside_focal: list = []  # cost > w * LB, waiting for LB to grow
         lower_bound = root.lb
         bound = w * lower_bound + BOUND_EPS
 
@@ -165,15 +130,17 @@ class ECBSSolver:
             while open_by_lb and open_by_lb[0][2].expanded:
                 heappop(open_by_lb)
             if not open_by_lb:
-                break  # every branch pruned: unsolvable
+                break  # nothing left, no solution
             if open_by_lb[0][0] > lower_bound:
-                lower_bound = open_by_lb[0][0]  # LB never decreases (see docstring)
+                # LB never goes down (child lb >= parent lb), so nodes only move
+                # into FOCAL
+                lower_bound = open_by_lb[0][0]
                 bound = w * lower_bound + BOUND_EPS
                 while outside_focal and outside_focal[0][0] <= bound:
                     cost, node_id, waiting = heappop(outside_focal)
                     heappush(focal, (len(waiting.conflicts), cost, node_id, waiting))
 
-            # The min-lb node has cost <= w * lb, so FOCAL has an unexpanded entry.
+            # FOCAL can't be empty: the node with the smallest lb is in it
             node = heappop(focal)[3]
             while node.expanded:
                 node = heappop(focal)[3]
@@ -183,7 +150,7 @@ class ECBSSolver:
             if not node.conflicts:
                 stats.solved = True
                 stats.soc = node.cost
-                stats.lb = lower_bound  # computed with this node still in OPEN
+                stats.lb = lower_bound  # cost <= w * LB and LB <= optimal
                 stats.makespan = max(len(path) - 1 for path in node.paths)
                 result.paths = list(node.paths)
                 break
@@ -217,7 +184,7 @@ class ECBSSolver:
     def _make_child(
         self, node: ECBSNode, constraint: AgentConstraint
     ) -> ECBSNode | None:
-        """Child of ``node`` with ``constraint`` added; None if no path exists."""
+        """Same as CBS._make_child, plus the lower bounds and the avoidance table."""
         agent = constraint.agent
         stats: SolverStats = self._stats
         child = ECBSNode(node, constraint, [], [], [], -1)
@@ -230,10 +197,10 @@ class ECBSSolver:
         if not low.found:
             return None
 
-        paths = list(node.paths)  # copies references, not paths
+        paths = list(node.paths)
         paths[agent] = low.path
         path_lbs = list(node.path_lbs)
-        # More constraints never lower the optimum, so the parent's bound stays valid.
+        # a new constraint can't make the optimum smaller, so keep the larger bound
         path_lbs[agent] = max(low.lower_bound, node.path_lbs[agent])
 
         conflicts = [

@@ -1,4 +1,4 @@
-"""Conflict detection, conflict selection, and branching constraints."""
+"""Finding conflicts between paths and turning a conflict into 2 constraints."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -14,11 +14,10 @@ class ConflictKind(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Conflict:
-    """A conflict between ``agent_a`` and ``agent_b`` (``agent_a < agent_b``).
+    """Conflict between agent_a < agent_b.
 
-    Vertex: both agents are at ``cell`` at timestep ``t``.
-    Edge: ``agent_a`` moves ``cell -> cell2`` while ``agent_b`` moves
-    ``cell2 -> cell`` during ``t -> t + 1``.
+    vertex: both at `cell` at time t. edge (swap): a goes cell -> cell2 and
+    b goes cell2 -> cell between t and t + 1.
     """
 
     kind: ConflictKind
@@ -30,29 +29,29 @@ class Conflict:
 
 
 class ConflictSelection(Enum):
-    """Policy for choosing which conflict to branch on (kept separate for ablation)."""
+    """How we pick the conflict to split on."""
 
-    EARLIEST = "earliest"  # baseline: smallest timestep
+    EARLIEST = "earliest"  # smallest t
 
 
 def find_conflicts_between(
     agent_a: int, path_a: Sequence[int], agent_b: int, path_b: Sequence[int]
 ) -> list[Conflict]:
-    """Every vertex and swap conflict between two paths.
+    """All vertex and swap conflicts between two paths.
 
-    The shorter path is extended by waiting at its last cell (the goal), so conflicts
-    with an agent that has already arrived and is parked at its goal are found.
+    The shorter path keeps waiting at its goal, so we also catch the case where
+    the other agent runs into it after it arrived.
     """
     conflicts: list[Conflict] = []
     last_a, last_b = len(path_a) - 1, len(path_b) - 1
-    # From max(len) - 1 on, both agents stand still, so later timesteps add nothing.
+    # after the longer path ends nobody moves, no need to look further
     horizon = max(len(path_a), len(path_b))
     for t in range(horizon):
         a_now = path_a[min(t, last_a)]
         b_now = path_b[min(t, last_b)]
         if a_now == b_now:
             conflicts.append(Conflict(ConflictKind.VERTEX, agent_a, agent_b, a_now, t))
-            continue  # same cell, so it cannot also be a swap at this t
+            continue  # can't be a swap too
         if t + 1 >= horizon:
             continue
         a_next = path_a[min(t + 1, last_a)]
@@ -65,7 +64,7 @@ def find_conflicts_between(
 
 
 def find_all_conflicts(paths: Sequence[Sequence[int]]) -> list[Conflict]:
-    """Every conflict between every pair of agents, O(k^2 * T)."""
+    """Check all pairs, O(k^2 * T). Only used at the root."""
     conflicts: list[Conflict] = []
     for a in range(len(paths)):
         for b in range(a + 1, len(paths)):
@@ -77,11 +76,11 @@ def choose_conflict(
     conflicts: Sequence[Conflict],
     policy: ConflictSelection = ConflictSelection.EARLIEST,
 ) -> Conflict:
-    """Pick the conflict to branch on. ``conflicts`` must not be empty."""
+    """Pick the conflict to split on (list must not be empty)."""
     if not conflicts:
         raise ValueError("no conflicts to choose from")
     if policy is ConflictSelection.EARLIEST:
-        # min() keeps the first of equal timesteps, so the choice is deterministic.
+        # min() returns the first one on ties -> same result every run
         return min(conflicts, key=lambda conflict: conflict.t)
     raise ValueError(f"unknown conflict selection policy: {policy}")
 
@@ -89,12 +88,10 @@ def choose_conflict(
 def constraints_for_conflict(
     conflict: Conflict,
 ) -> tuple[AgentConstraint, AgentConstraint]:
-    """The two branching constraints: one forbids ``agent_a``, one ``agent_b``.
+    """Split a conflict into 2 constraints, one for each agent.
 
-    Vertex ``(cell, t)``: both agents are forbidden from ``cell`` at ``t``.
-    Edge: ``agent_a`` may not move ``cell -> cell2`` at ``t`` and ``agent_b`` may not
-    move ``cell2 -> cell`` at ``t``. Every conflict-free solution satisfies at least
-    one of the two, so branching never discards a solution.
+    Any valid solution satisfies at least one of them, so splitting never
+    throws away a solution.
     """
     c = conflict
     if c.kind is ConflictKind.VERTEX:

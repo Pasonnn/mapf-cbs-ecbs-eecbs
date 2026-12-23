@@ -1,40 +1,8 @@
-"""Turn benchmark CSV rows into tables (CSV + LaTeX) and figures (PDF).
+"""Make tables (CSV + LaTeX) and figures (PDF) from the benchmark CSV.
 
-Usage::
-
-    uv run --with pandas --with scipy --extra visual python scripts/analyze.py \\
-        results/benchmark.csv [--out results]
-
-Outputs (``<out>/tables/*.csv|.tex``, ``<out>/figures/*.pdf``):
-
-- ``success``: success rate per (map, solver, k); figure ``success_<map>.pdf``.
-- ``runtime``: median and IQR runtime per (map, solver, k); figures
-  ``runtime_<map>.pdf`` (log y) and ``runtime_loglog_<map>.pdf`` (log-log).
-  Unsolved runs count as ``timeout_s`` (right-censored), so a median is defined
-  whenever at least half of the runs are solved; it is shown only then.
-- ``quality``: mean/max SOC and ``subopt = soc / lb`` per (map, solver, k), solved
-  runs only.
-- ``gap_vs_cbs``: ECBS/EECBS SOC relative to CBS on instances BOTH solved
-  (``soc / soc_cbs - 1``; CBS is optimal).
-- ``wilcoxon``: Wilcoxon signed-rank test on paired runtimes (same map, scen, k,
-  seed; unsolved = timeout) for CBS vs each ECBS w, ECBS vs each EECBS variant at
-  equal w, and plain EECBS vs each EECBS variant with options (the ablation).
-- ``search``: search effort per (map, solver, k): median constraint-tree nodes
-  generated/expanded and low-level nodes expanded (solved runs only; these are
-  language-independent), and median/max peak memory in MB (all runs). Figures
-  ``ct_generated_<map>.pdf``, ``ll_expanded_<map>.pdf`` (log y) and
-  ``peak_mem_<map>.pdf``.
-- ``growth``: least-squares fits of the median runtime against k, per (map,
-  solver), over the k where the median is defined (at least 3 points): slope of
-  log(runtime) vs log(k) (polynomial degree) and of ln(runtime) vs k (exponential
-  rate, reported as the runtime factor per 10 extra agents), each with its R^2.
-- ``summary``: per (map, solver): solved out of every (scen, k) instance that any
-  solver on that map attempted (levels skipped by early stopping count as
-  unsolved), and medians over the instances that EVERY solver on that map solved
-  (a fair comparison set): runtime, CT nodes expanded, low-level nodes expanded,
-  mean subopt.
-
-A solver is labelled ``cbs`` or ``<algo> w=<w>``.
+uv run --with pandas --with scipy --extra visual python scripts/analyze.py \\
+    results/benchmark.csv [--out results]
+Unsolved runs count as taking the full timeout (censored); see docs/reproduce.md.
 """
 
 import argparse
@@ -49,8 +17,7 @@ import pandas as pd  # noqa: E402
 from scipy.stats import wilcoxon  # noqa: E402
 
 INSTANCE = ["map", "scen", "k", "seed"]
-# Categorical slots in fixed order (validated default palette of the dataviz
-# guide), each paired with its own marker so identity never relies on color alone.
+# fixed colors + a marker per solver, so the plots also work in black and white
 SERIES_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"]
 SERIES_MARKERS = ["o", "s", "^", "D", "v", "P"]
 INK, MUTED, GRID = "#1f1f1e", "#6b6a63", "#e4e3de"
@@ -71,7 +38,7 @@ def load(paths: list[Path]) -> pd.DataFrame:
         for algo, w, options in zip(frame["algo"], frame["w"], frame["options"])
     ]
     frame["solved"] = frame["solved"].astype(bool)
-    # Censored runtime: an unsolved run took (at least) the whole timeout.
+    # unsolved run = took the whole timeout
     frame["runtime_censored"] = frame["runtime_s"].where(
         frame["solved"], frame["timeout_s"]
     )
@@ -79,7 +46,7 @@ def load(paths: list[Path]) -> pd.DataFrame:
 
 
 def solver_order(frame: pd.DataFrame) -> list[str]:
-    """cbs first, then each algorithm by increasing w: a fixed entity order."""
+    """cbs first, then the others sorted by w."""
     keys = frame[["solver", "algo", "w", "options"]].drop_duplicates()
     keys = keys.assign(is_cbs=keys["algo"] != "cbs").sort_values(
         ["is_cbs", "algo", "w", "options"]
@@ -102,7 +69,7 @@ def save_table(table: pd.DataFrame, out: Path, name: str, caption: str) -> None:
 
 
 def to_latex(table: pd.DataFrame, caption: str, label: str) -> str:
-    """Minimal booktabs table (avoids pandas' optional jinja2 dependency)."""
+    """Simple booktabs table (pandas' to_latex needs jinja2)."""
 
     def cell(value) -> str:
         if isinstance(value, float):
@@ -170,7 +137,7 @@ def runtime_table(frame: pd.DataFrame) -> pd.DataFrame:
     table.columns = ["map", "solver", "k", "q1_s", "median_s", "q3_s"]
     success = success_table(frame)[["map", "solver", "k", "success_rate"]]
     table = table.merge(success, on=["map", "solver", "k"])
-    # The censored median is only meaningful when >= half of the runs are solved.
+    # median only makes sense if at least half of the runs are solved
     table.loc[table["success_rate"] < 0.5, ["q1_s", "median_s", "q3_s"]] = float("nan")
     return table.drop(columns="success_rate")
 
@@ -216,7 +183,7 @@ def wilcoxon_table(frame: pd.DataFrame) -> pd.DataFrame:
         for solver, w in sorted(zip(eecbs["solver"], eecbs["w"]))
         if solver != f"eecbs w={w:g}" and f"eecbs w={w:g}" in solvers
     ]
-    # Skip comparisons with a solver absent from this CSV (e.g. no CBS in ablation).
+    # skip solvers that aren't in this CSV (e.g. the ablation has no CBS)
     comparisons = [(a, b) for a, b in comparisons if a in solvers and b in solvers]
 
     rows = []

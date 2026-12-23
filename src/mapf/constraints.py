@@ -1,11 +1,7 @@
-"""Constraints imposed on single agents by the high-level search.
+"""Constraints that the high level puts on one agent.
 
-Time convention:
-
-- vertex constraint ``(cell, t)``: the agent must not be at ``cell`` at timestep t;
-- edge constraint ``(from, to, t)``: the agent must not move from ``from`` (at t) to
-  ``to`` (at t + 1). ``t`` is the *departure* time, matching the swap-conflict
-  definition "a: u -> v and b: v -> u during t -> t + 1".
+vertex (cell, t): agent can't be at cell at time t.
+edge (u, v, t): agent can't move u -> v between t and t + 1 (t = departure time).
 """
 
 from dataclasses import dataclass
@@ -19,13 +15,13 @@ class ConstraintKind(Enum):
 
 @dataclass(frozen=True, slots=True)
 class AgentConstraint:
-    """A constraint attached to one agent, as stored in constraint-tree nodes."""
+    """One constraint on one agent (what a CT node stores)."""
 
     agent: int
     kind: ConstraintKind
-    cell: int  # vertex: forbidden cell; edge: origin cell
-    t: int  # vertex: forbidden timestep; edge: departure timestep
-    to_cell: int = -1  # edge only: destination cell
+    cell: int  # vertex: the cell, edge: where the move starts
+    t: int  # for edges this is the departure time
+    to_cell: int = -1  # edge only
 
     @classmethod
     def vertex(cls, agent: int, cell: int, t: int) -> "AgentConstraint":
@@ -39,14 +35,14 @@ class AgentConstraint:
 
 
 class ConstraintTable:
-    """All constraints of ONE agent, with O(1) average lookups for the low level."""
+    """All constraints of one agent. Lookups are set/dict, so O(1)."""
 
     def __init__(self) -> None:
         self._vertex: set[tuple[int, int]] = set()
         self._edge: set[tuple[int, int, int]] = set()
         self._latest_vertex_time: dict[int, int] = {}
         self.max_constraint_time = -1
-        """Last timestep at which any constraint affects the agent; -1 if none."""
+        """Last time step touched by a constraint, -1 if there is none."""
 
     def add_vertex(self, cell: int, t: int) -> None:
         self._vertex.add((cell, t))
@@ -55,11 +51,11 @@ class ConstraintTable:
 
     def add_edge(self, from_cell: int, to_cell: int, t: int) -> None:
         self._edge.add((from_cell, to_cell, t))
-        # An edge constraint departing at t restricts the position at t + 1.
+        # the move ends at t + 1, so that is the last time it matters
         self.max_constraint_time = max(self.max_constraint_time, t + 1)
 
     def add(self, constraint: AgentConstraint) -> None:
-        """Add a high-level constraint; the caller filters by agent."""
+        """Caller makes sure the constraint is for this agent."""
         if constraint.kind is ConstraintKind.VERTEX:
             self.add_vertex(constraint.cell, constraint.t)
         else:
@@ -72,7 +68,7 @@ class ConstraintTable:
         return (from_cell, to_cell, t) in self._edge
 
     def latest_vertex_constraint_at(self, cell: int) -> int:
-        """Latest timestep with a vertex constraint on ``cell``; -1 if none."""
+        """Last time `cell` is forbidden (-1 if never). Used for the goal test."""
         return self._latest_vertex_time.get(cell, -1)
 
     def copy(self) -> "ConstraintTable":
